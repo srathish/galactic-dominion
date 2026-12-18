@@ -139,10 +139,31 @@ export function moveShips(g: GameState) {
     } else if (ship.destBody !== null) { ship.inSysEta--; if (ship.inSysEta <= 0) { ship.body = ship.destBody; ship.destBody = null; arriveBody(g, ship); } }
   }
 }
+/** What an order would take before it is given: turns to arrive (the slowest ship), or why it cannot go. */
+export function previewOrder(g: GameState, ships: Ship[], sys: number, body: number | null): { turns: number; error: string | null } {
+  let turns = 0, error: string | null = null, ok = 0;
+  for (const s of ships) {
+    if (s.transit && !awaitingDeparture(s)) { error = "Already between stars"; continue; }
+    if (sys === s.sys) { if (body !== s.body) turns = Math.max(turns, inSystemTurns(g)); ok++; continue; }
+    if (s.civ === 0 && !canGoInterstellar(g)) { error = "No interstellar drive yet"; continue; }
+    const r = findRoute(g, s.civ, s.sys, sys); if (!r || !r.length) { error = "Out of range of your drives"; continue; }
+    turns = Math.max(turns, r.reduce((a, h) => a + h.turns, 0) + (body !== null ? inSystemTurns(g) : 0)); ok++;
+  }
+  return { turns, error: ok ? null : error ?? "Nothing to send" };
+}
+/** A ship ordered to another star that has not left yet: it still sits at its world, so its orders can be changed. */
+export const awaitingDeparture = (s: Ship) => s.transit && s.route.length > 0 && s.body !== null;
+/** Drops a ship's travel orders where it is, if it has not left for another star. */
+export function cancelOrders(ship: Ship): boolean {
+  if (ship.transit && !awaitingDeparture(ship)) return false;
+  ship.route = []; ship.transit = false; ship.destBody = null; ship.settle = false; return true;
+}
 export function orderMove(g: GameState, ship: Ship, sys: number, body: number | null): string | null {
-  if (ship.transit) return "That ship is between stars and cannot change course.";
+  if (ship.transit && !awaitingDeparture(ship)) return "That ship is between stars and cannot change course.";
+  if (awaitingDeparture(ship)) cancelOrders(ship);
   if (sys !== ship.sys) { if (ship.civ === 0 && !canGoInterstellar(g)) return "No interstellar drive yet. Research generation ships, hyperspace or warp drive.";
-    const r = findRoute(g, ship.civ, ship.sys, sys); if (!r || !r.length) return "No route there with your current drives."; ship.route = r; ship.eta = r[0].turns; ship.destBody = body; ship.transit = true; ship.body = null; return null; }
+    // the ship keeps its world until it actually leaves next turn, so the order can still be changed or cancelled
+    const r = findRoute(g, ship.civ, ship.sys, sys); if (!r || !r.length) return "No route there with your current drives."; ship.route = r; ship.eta = r[0].turns; ship.destBody = body; ship.transit = true; return null; }
   ship.route = []; if (body === ship.body) { ship.destBody = null; return null; } ship.destBody = body; ship.inSysEta = ship.civ === 0 ? inSystemTurns(g) : 1; return null;
 }
 
@@ -250,11 +271,13 @@ function outpostSite(g: GameState, b: Body): boolean {
 }
 
 function automateProbes(g: GameState) {
-  const probes = g.ships.filter(s => idleAuto(s) && designOf(g, s.design).hull === "probe").sort((a, b) => a.id - b.id);
+  // Scouts explore like probes; they were left out, so a scout set to Auto just sat still.
+  const explorer = (s: Ship) => { const h = designOf(g, s.design).hull; return h === "probe" || h === "scout"; };
+  const probes = g.ships.filter(s => idleAuto(s) && explorer(s)).sort((a, b) => a.id - b.id);
   const claimedBodies = new Set<number>(), claimedSystems = new Set<number>();
   const claimBody = (id: number) => { claimedBodies.add(id); const sys = g.bodies[id].system; if (!g.systems[sys].explored) claimedSystems.add(sys); };
   for (const other of g.ships) {
-    if (other.civ !== 0 || designOf(g, other.design).hull !== "probe" || probes.includes(other)) continue;
+    if (other.civ !== 0 || !explorer(other) || probes.includes(other)) continue;
     if (other.destBody !== null) claimBody(other.destBody); else if (other.route.length) claimedSystems.add(other.route[other.route.length - 1].sys);
   }
   const surveyBody = (ship: Ship): Body | null => {

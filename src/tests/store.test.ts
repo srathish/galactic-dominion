@@ -17,7 +17,7 @@ describe("autosave recovery", () => {
   it("keeps a non-defeated autosave and hides recovery when the only save is a defeat", async () => {
     const turn = useGame.getState().game.turn;
     expect(useGame.getState().dispatch({ type: "endTurn" })).toBe(true);
-    await vi.waitFor(() => expect(set).toHaveBeenCalled());
+    await vi.waitFor(() => expect(useGame.getState().recoverySave).toBe(true));
     const saved = set.mock.calls[0][1] as { state: { turn: number; defeated: boolean } };
     expect(saved.state.defeated).toBe(false);
     expect(saved.state.turn).toBe(turn + 1);

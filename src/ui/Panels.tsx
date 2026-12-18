@@ -6,12 +6,11 @@ import { MARKET_RATE } from "../engine/commands/commands";
 import { civPower, civSystems, DIPLO_ACTIONS, effectiveTrust, peacePrice, playerPower } from "../engine/diplomacy/diplomacy";
 import { canGoInterstellar, inSystemTurns, knows, sensorRange, shipStats } from "../engine/space/space";
 import { cultureGoal, DIPLOMATIC_MIN_TURN, VICTORIES } from "../engine/victory/victory";
-import { GALAXY_SIZES, type GalaxyShape } from "../engine/generation/galaxy";
-import { SCENARIOS } from "../engine/simulation/scenario";
+import { SaveSection } from "./Menus";
 import { BODY, CIVS, DEFENSES, DISCOVERIES, EVOLUTIONS, GOVERNMENTS, HULLS, MEGAS, WEAPONS } from "../data/space";
 import { ADVICE } from "../data/advice";
 import { ColonyFleet } from "./ColonyFleet";
-import { YIELD_KEYS, type GameState, type Speed } from "../engine/types";
+import { YIELD_KEYS, type GameState } from "../engine/types";
 import { audioSettings, setMusic, setVolume } from "../state/audio";
 import { Dot, fmt, formatPopulation, Modal, signed } from "./common";
 import { TechWeb } from "./TechWeb";
@@ -143,22 +142,12 @@ function Exploration({ game }: { game: GameState }) {
   );
 }
 function SystemMenu({ game }: { game: GameState }) {
-  const st = useGame.getState(), low = useGame(s => s.lowQuality), large = useGame(s => s.largeText), savedAt = useGame(s => s.savedAt);
-  const [size, setSize] = useState("tiny"), [shape, setShape] = useState<GalaxyShape>("spiral"), [speed, setSpeed] = useState<Speed>("standard"), [, bump] = useState(0);
+  const st = useGame.getState(), low = useGame(s => s.lowQuality), large = useGame(s => s.largeText);
+  const [, bump] = useState(0);
   return (
     <Modal title="Save, load and settings">
-      <div className="row"><button className="btn gold" onClick={() => void st.save()}>Save game</button><button className="btn" onClick={() => void st.load()}>Load game</button><button className="btn" onClick={() => void st.load("autosave")}>Load autosave</button></div>
-      <p className="muted">{savedAt ? `Last saved ${new Date(savedAt).toLocaleTimeString()}.` : "The game autosaves every turn in this browser."} Seed {game.seed}.</p>
-      <h3>New game</h3>
-      <div className="row">
-        <select id="ng-size" value={size} onChange={e => setSize(e.target.value)} aria-label="Galaxy size">{Object.entries(GALAXY_SIZES).map(([k, v]) => <option key={k} value={k}>{v.name}: {v.systems} stars</option>)}</select>
-        <select id="ng-shape" value={shape} onChange={e => setShape(e.target.value as GalaxyShape)} aria-label="Galaxy shape"><option value="spiral">Spiral</option><option value="ring">Ring</option><option value="elliptical">Elliptical</option></select>
-        <select id="ng-speed" value={speed} onChange={e => setSpeed(e.target.value as Speed)} aria-label="Game speed"><option value="quick">Quick</option><option value="standard">Standard</option><option value="epic">Epic</option><option value="marathon">Marathon</option><option value="endless">Endless sandbox</option></select>
-      </div>
-      <div className="row"><button className="btn" onClick={() => st.startNew(2026, { galaxy: size, shape, speed })}>Start (seed 2026)</button><button className="btn" onClick={() => st.startNew(Math.floor(Math.random() * 1e6), { galaxy: size, shape, speed })}>Start with a random seed</button></div>
-      <h3>Jump ahead</h3>
-      <p className="muted">Load a game the built-in governor has already played, to try the later stages. It takes a few seconds to prepare and replaces the current game.</p>
-      <div className="rows">{Object.entries(SCENARIOS).map(([k, sc]) => <button key={k} className="btn choice" onClick={() => st.startScenario(k)}><b>{sc.name}</b><small>{sc.note}</small></button>)}</div>
+      <SaveSection />
+      <p className="muted">Seed {game.seed}. New games and Jump ahead are on the main menu.</p>
       <h3>Graphics and text</h3>
       <div className="row"><button className={"chip" + (!low ? " on" : "")} onClick={() => st.setLowQuality(false)}>High detail</button><button className={"chip" + (low ? " on" : "")} onClick={() => st.setLowQuality(true)}>Low detail (faster)</button><button className={"chip" + (large ? " on" : "")} onClick={() => st.setLargeText(!large)}>Larger text</button></div>
       <h3>Sound</h3>

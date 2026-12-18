@@ -1,10 +1,11 @@
 // What a thing is and what it does, shown when the pointer rests on it.
 import type { ThreeEvent } from "@react-three/fiber";
 import { useGame, type Tip } from "../state/store";
-import { BODY, MEGAS, STAR } from "../data/space";
+import { BODY, DEFENSES, HULLS, MEGAS, STAR, WEAPONS } from "../data/space";
+import { shipStats } from "../engine/space/space";
 import { DISTRICTS } from "../data/districts";
 import { TERRAIN } from "../data/terrain";
-import type { Body, GameState, StarSystem, World } from "../engine/types";
+import type { Body, GameState, Ship, StarSystem, World } from "../engine/types";
 
 /** Pointer handlers for a 3D object: show its tooltip while hovered. */
 export function hoverTip(make: () => Tip | null) {
@@ -74,4 +75,42 @@ export function tileTip(w: World, id: number): Tip | null {
   if (t.river) lines.push("River: fresh water.");
   if (owned) lines.push(`Inside ${owned.name}'s borders.`);
   return { title: terr.name, kind: "Terrain", lines };
+}
+
+const ROLE_DOES: Record<string, string> = {
+  probe: "Charts star systems and surveys worlds so they can be settled. Fast and cheap, but easily destroyed.",
+  scout: "Explores and surveys like a probe, and survives far longer if it meets trouble.",
+  colony: "Flies to a surveyed world and founds a new city there. It is used up when it settles.",
+  constructor: "Builds outposts on worlds you cannot settle, jump gates, and megastructures. It stays in service.",
+  war: "Fights enemy fleets, guards your systems and besieges enemy ones. Stronger ships win battles faster.",
+};
+/** A ship you can build: what it is for, its fighting numbers and its cost. */
+export function shipTip(g: GameState, designId: string, cost: { production: number; minerals: number }, turns: number | null): Tip {
+  const st = shipStats(g, { civ: 0, design: designId }), hull = HULLS[st.hull], lines = [ROLE_DOES[hull.role] ?? hull.note];
+  if (hull.role === "war") lines.push(`${hull.note} Hull ${st.maxHp}, attack ${Math.round(st.atk)}${st.weapon ? ` with ${WEAPONS[st.weapon].name.toLowerCase()}` : ""}${st.defense ? `, ${DEFENSES[st.defense].name.toLowerCase()} (${DEFENSES[st.defense].note})` : ""}.`);
+  else lines.push(`Hull ${st.maxHp}; it cannot fight.`);
+  lines.push(`Costs ${Math.round(cost.production)} production and ${cost.minerals} minerals${turns !== null ? `, about ${turns} ${turns === 1 ? "turn" : "turns"} here` : ""}.`);
+  return { title: st.name, kind: hull.role === "war" ? "Warship" : hull.role === "constructor" ? "Construction ship" : hull.role === "colony" ? "Colony ship" : "Explorer", lines, ui: true };
+}
+/** A district you can build. */
+export function districtTip(id: string, cost: { production: number; minerals: number }, lockedBy: string | null): Tip {
+  const d = DISTRICTS[id as keyof typeof DISTRICTS], y = yieldText(d.yields as Record<string, number>), lines = [d.blurb];
+  if (y) lines.push(`Produces ${y} each turn.`);
+  lines.push(lockedBy ? `Research ${lockedBy} to unlock it.` : `Costs ${Math.round(cost.production)} production and ${cost.minerals} minerals. Then pick a highlighted tile.`);
+  return { title: d.name, kind: "District", lines, ui: true };
+}
+/** Pointer and keyboard handlers for a menu button's tooltip. */
+export function buttonTip(make: () => Tip) {
+  const show = () => useGame.getState().setTip(make()), hide = () => useGame.getState().setTip(null);
+  return { onMouseEnter: show, onMouseLeave: hide, onFocus: show, onBlur: hide };
+}
+
+/** What a ship on the map is: whose it is, what it does, where it is headed. */
+export function fleetShipTip(g: GameState, ship: Ship): Tip {
+  const st = shipStats(g, ship), hull = HULLS[st.hull], design = g.designs.find(d => d.id === ship.design), mine = ship.civ === 0;
+  const lines = [ROLE_DOES[hull.role] ?? hull.note];
+  if (hull.role === "war") lines.push(`Hull ${Math.round(ship.hp)} of ${st.maxHp}, attack ${Math.round(st.atk)}.`);
+  if (ship.destBody !== null) lines.push(`Heading to ${g.bodies[ship.destBody].name}.`); else if (ship.body !== null) lines.push(`At ${g.bodies[ship.body].name}${mine && !ship.auto ? ", waiting for orders" : ""}.`);
+  if (mine) lines.push(ship.auto ? "On Auto. Click to select it." : "Click to select it and give orders.");
+  return { title: `${design?.name ?? hull.name}${mine ? "" : ` (${g.civs[ship.civ]?.name ?? "unknown"})`}`, kind: mine ? "Your ship" : "Foreign ship", lines };
 }

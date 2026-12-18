@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { LoadingScreen, TitleScreen } from "./Menus";
+import { DragPreview, WarPrompt } from "./Orders";
 import { ShipsDrawer } from "./ShipsDrawer";
-import { tileTip } from "../rendering/tips";
+import { buttonTip, districtTip, shipTip, tileTip } from "../rendering/tips";
 import { idleColonyShips } from "./ColonyFleet";
 import { useGame, type Layer, type Panel } from "../state/store";
 import { DENSITY, builtDensity, densityLevel, computeEconomy, adjacencyBonus, districtCost, districtAllowed, ecoOf, empireMods, kardashev, shipCost, upgradeCost, worldHabit } from "../engine/economy/economy";
@@ -119,7 +121,7 @@ function SurfacePanel({ game }: { game: GameState }) {
           <div className="build">{DISTRICT_ORDER.map(id => { const d = DISTRICTS[id], cost = districtCost(id, mods, SPEED_COST[game.speed]), locked = d.requires && !game.research.known.includes(d.requires), poor = game.stock.minerals < cost.minerals, full = s.queue.length >= MAX_QUEUE, have = w.tiles.filter(t => t.owner === s.id && t.district === id).length + s.queue.filter(q => q.district === id).length, capped = d.perSettlement !== undefined && have >= d.perSettlement, wrong = id === "terraformer" && (w.kind === "terran" || w.kind === "ring");
             if (wrong) return null;
             const why = locked ? `Research ${TECHS[d.requires!].name}` : capped ? `${have} of ${d.perSettlement} already` : poor ? `Needs ${cost.minerals} minerals` : full ? "Queue is full" : `${Math.max(1, Math.ceil(cost.production / Math.max(0.1, e.production)))} turns · ${cost.minerals} minerals`;
-            return <button key={id} className="btn build-btn" disabled={!!locked || full || capped} onClick={() => (poor ? say(`${d.name} needs ${cost.minerals} minerals. ${ADVICE.minerals}`) : setPlacing(id))} title={d.blurb + (locked ? ` Research ${TECHS[d.requires!].name} to unlock it.` : "")}><i className="swatch" style={{ background: d.color }} /><span><b>{d.name.replace(" district", "")}</b><small className={poor && !locked ? "neg" : ""}>{why}</small></span></button>; })}
+            return <button key={id} className="btn build-btn" disabled={!!locked || full || capped} onClick={() => (poor ? say(`${d.name} needs ${cost.minerals} minerals. ${ADVICE.minerals}`) : setPlacing(id))} {...buttonTip(() => districtTip(id, cost, locked ? TECHS[d.requires!].name : null))}><i className="swatch" style={{ background: d.color }} /><span><b>{d.name.replace(" district", "")}</b><small className={poor && !locked ? "neg" : ""}>{why}</small></span></button>; })}
             {builtDensity(s.density ?? 1, game.research.known) < densityLevel(game.research.known) && <button className="btn build-btn" disabled={s.queue.length >= MAX_QUEUE || s.queue.some(q => q.kind === "upgrade")} onClick={() => dispatch({ type: "upgradeDensity", world: w.id, settlement: s.id })} title="Raise every block in this city by one tier instead of claiming more land."><i className="swatch" style={{ background: "#d9c7a3" }} /><span><b>Densify housing</b><small>{upgradeCost(s.density ?? 1, mods, SPEED_COST[game.speed]).minerals} minerals · builds upward</small></span></button>}</div>
         )}
         </>)}
@@ -129,7 +131,7 @@ function SurfacePanel({ game }: { game: GameState }) {
         <h4>Build a ship</h4>
         {!port ? (() => { const other = game.worlds.flatMap(x => (x.owner === 0 ? x.settlements.filter(o => x.tiles.some(t2 => t2.owner === o.id && t2.district === "aerospace")).map(o => ({ x, o })) : []))[0];
           return <p className="advice">{!knows(game, "reusableRockets") ? "Ships need a Spaceport. Research Reusable rockets first, then build a Spaceport from the Districts tab." : other ? <>{s.name} has no Spaceport. {other.o.name} does. <button className="btn tiny" onClick={() => { useGame.getState().goTo("surface", other.x.id); useGame.getState().select(other.o.tile); useGame.getState().focusTile(other.o.tile, true); }}>Go to {other.o.name}</button></> : `${s.name} has no Spaceport yet. Build one from the Districts tab.`}</p>; })() : (
-          <div className="build">{game.designs.map(d => { const c = shipCost(game, d.id, mods), poor = game.stock.minerals < c.minerals; return <button key={d.id} className="btn build-btn" disabled={s.queue.length >= MAX_QUEUE} title={HULLS[d.hull].note} onClick={() => dispatch({ type: "queueShip", world: w.id, settlement: s.id, design: d.id })}><i className="swatch" style={{ background: HULLS[d.hull].role === "war" ? "#c96b5a" : "#7fb0e6" }} /><span><b>{d.name}</b><small className={poor ? "neg" : ""}>{poor ? `Needs ${c.minerals} minerals` : `${Math.max(1, Math.ceil((c.production * SPEED_COST[game.speed]) / Math.max(0.1, e.production)))} turns · ${c.minerals} minerals`}</small></span></button>; })}</div>)}
+          <div className="build">{game.designs.map(d => { const c = shipCost(game, d.id, mods), poor = game.stock.minerals < c.minerals; return <button key={d.id} className="btn build-btn" disabled={s.queue.length >= MAX_QUEUE} {...buttonTip(() => shipTip(game, d.id, c, Math.max(1, Math.ceil((c.production * SPEED_COST[game.speed]) / Math.max(0.1, e.production)))))} onClick={() => dispatch({ type: "queueShip", world: w.id, settlement: s.id, design: d.id })}><i className="swatch" style={{ background: HULLS[d.hull].role === "war" ? "#c96b5a" : "#7fb0e6" }} /><span><b>{d.name}</b><small className={poor ? "neg" : ""}>{poor ? `Needs ${c.minerals} minerals` : `${Math.max(1, Math.ceil((c.production * SPEED_COST[game.speed]) / Math.max(0.1, e.production)))} turns · ${c.minerals} minerals`}</small></span></button>; })}</div>)}
         </>)}
         <hr />
       </>)}
@@ -252,7 +254,7 @@ function Labels({ game }: { game: GameState }) {
   return (
     <div className="labels" id="labels">
       {scale === "surface" && game.worlds[world].settlements.map(s => <button key={s.id} data-key={`c${world}:${s.id}`} className="city-label" onClick={() => { st.select(s.tile); st.focusTile(s.tile, true); }}>{s.capital && <span className="star">★</span>}<b>{s.name}</b><span>{s.population.toFixed(1)}M</span></button>)}
-      {scale === "system" && game.systems[system].bodies.map(i => game.bodies[i]).filter(b => b.type !== "belt").map(b => { const n = game.ships.filter(x => x.civ === 0 && x.body === b.id && !x.transit).length; return <button key={b.id} data-key={"b" + b.id} className={"city-label small" + (b.surveyed ? "" : " dim")} onClick={() => { const u = useGame.getState(); if (u.moveMode && u.selectedShips.length) { if (u.dispatch({ type: "moveShips", ships: u.selectedShips, sys: system, body: b.id })) { u.setMoveMode(false); u.say(`Course set for ${b.name}.`); } } else u.selectBody(b.id); }}>{b.owner !== null && <Dot color={game.civs[b.owner]?.color ?? "#fff"} />}<b>{b.name}</b>{n > 0 && <span>{n} ship{n === 1 ? "" : "s"}</span>}</button>; })}
+      {scale === "system" && game.systems[system].bodies.map(i => game.bodies[i]).filter(b => b.type !== "belt").map(b => { const n = game.ships.filter(x => x.civ === 0 && x.body === b.id && !x.transit).length; return <button key={b.id} data-key={"b" + b.id} className={"city-label small" + (b.surveyed ? "" : " dim")} onClick={() => { const u = useGame.getState(); if (u.moveMode && u.selectedShips.length) { if (u.dispatch({ type: "moveShips", ships: u.selectedShips, sys: system, body: b.id })) { u.setMoveMode(false); u.say(`Course set for ${b.name}.`); } } else u.selectBody(b.id); }}>{b.owner !== null && <Dot color={game.civs[b.owner]?.color ?? "#fff"} />}<b>{b.name}</b>{n > 0 && <span className="plate-ships" role="link" title="Select these ships" onClick={e => { e.stopPropagation(); const u = useGame.getState(); u.selectBody(b.id); u.selectShips(game.ships.filter(x => x.civ === 0 && x.body === b.id && !x.transit).map(x => x.id)); }}>{n} ship{n === 1 ? "" : "s"}</span>}</button>; })}
       {scale === "galaxy" && game.systems.filter(s => s.seen && (s.explored || s.owner !== null || s.id === selSys)).map(s => <button key={s.id} data-key={"s" + s.id} className="city-label small" onClick={() => { const u = useGame.getState(); if (u.moveMode && u.selectedShips.length) { if (u.dispatch({ type: "moveShips", ships: u.selectedShips, sys: s.id, body: null })) { u.setMoveMode(false); u.say(`Course set for ${s.name}.`); } } else u.selectSystem(s.id); }}>{s.owner !== null && <Dot color={game.civs[s.owner]?.color ?? "#fff"} />}<b>{s.name}</b></button>)}
     </div>
   );
@@ -272,7 +274,10 @@ export function HUD() {
   const game = useGame(s => s.game), toast = useGame(s => s.toast), scale = useGame(s => s.scale), fade = useGame(s => s.fade), large = useGame(s => s.largeText), moveMode = useGame(s => s.moveMode), launch = useGame(s => s.launchFx);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName; if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return; const st = useGame.getState();
+      const st = useGame.getState();
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (st.screen === "game" && !st.loading) void st.save(); return; }
+      const tag = (e.target as HTMLElement)?.tagName; if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (st.screen !== "game" || st.loading) return;
       if (e.code === "Space") { e.preventDefault(); if (!st.panel && !st.game.event) st.dispatch({ type: "endTurn" }); }
       else if (e.key === "Escape") { if (st.placing) st.setPlacing(null); else if (st.moveMode) st.setMoveMode(false); else if (st.panel) st.setPanel(null); else if (st.selectedTile !== null) st.select(null); else if (st.scale === "surface") st.goTo("system"); else if (st.scale === "system") st.goTo("galaxy"); }
       else if (e.key.toLowerCase() === "r" && !e.metaKey && !e.ctrlKey) st.setPanel("research");
@@ -282,15 +287,17 @@ export function HUD() {
     addEventListener("keydown", onKey); return () => removeEventListener("keydown", onKey);
   }, []);
   useEffect(() => { document.documentElement.classList.toggle("large", large); }, [large]);
+  const screen = useGame(s => s.screen);
+  if (screen === "title") return <div className="hud"><TitleScreen /><LoadingScreen />{toast && <div className="toast" key={toast.n} role="status">{toast.text}</div>}</div>;
   return (
     <div className="hud">
       <div className="fade" key={"f" + fade} /><Labels game={game} /><HoverTip />
       <TopBar game={game} /><SideMenu game={game} /><ScaleBar game={game} />
       {scale === "surface" ? <SurfacePanel game={game} /> : <SpacePanel game={game} />}
       <TurnDock game={game} /><Panels game={game} /><ShipsDrawer game={game} /><EventModal game={game} /><VictoryModal game={game} />
-      {moveMode && <div className="banner" role="status">Choose a destination: click a {scale === "galaxy" ? "star" : "world or the star"}. Escape cancels.</div>}
+      {moveMode && <div className="banner" role="status">Choose a destination: click a {scale === "galaxy" ? "star" : "world, or zoom out and click another star"}. Escape cancels.</div>}
       {launch > 0 && game.stats.launchTurn === game.turn - 1 && game.stats.firstLaunch === game.stats.launchTurn && <div className="banner gold" key={"l" + launch} role="status">Liftoff. Humanity's first mission from the new spaceport is on its way.</div>}
-      {toast && <div className="toast" key={toast.n} role="status">{toast.text}</div>}
+      {toast && <div className="toast" key={toast.n} role="status">{toast.text}</div>}<DragPreview /><WarPrompt /><LoadingScreen />
     </div>
   );
 }
@@ -299,12 +306,13 @@ export { Modal, MARKET_RATE };
 /** Follows the pointer: what the hovered planet, structure, gate or tile is and what it does. */
 function HoverTip() {
   const tip3d = useGame(s => s.tip), hover = useGame(s => s.hoverTile), scale = useGame(s => s.scale), game = useGame(s => s.game), worldId = useGame(s => s.world), panel = useGame(s => s.panel);
-  const ref = useRef<HTMLDivElement>(null), at = useRef({ x: 0, y: 0 });
+  const ref = useRef<HTMLDivElement>(null), at = useRef({ x: 0, y: 0 }), [overMap, setOverMap] = useState(true);
   useEffect(() => {
-    const move = (e: PointerEvent) => { at.current = { x: e.clientX, y: e.clientY }; const el = ref.current; if (!el) return; const w = el.offsetWidth, h = el.offsetHeight; el.style.left = Math.min(innerWidth - w - 8, e.clientX + 16) + "px"; el.style.top = Math.min(innerHeight - h - 8, e.clientY + 18) + "px"; };
+    const move = (e: PointerEvent) => { at.current = { x: e.clientX, y: e.clientY }; const t = e.target as HTMLElement | null, map = !!t && (t.tagName === "CANVAS" || !!t.closest?.("#labels")); setOverMap(m => (m === map ? m : map)); const st = useGame.getState(); if (st.tip?.ui && !t?.closest?.("button")) st.setTip(null); const el = ref.current; if (!el) return; const w = el.offsetWidth, h = el.offsetHeight; el.style.left = Math.min(innerWidth - w - 8, e.clientX + 16) + "px"; el.style.top = Math.min(innerHeight - h - 8, e.clientY + 18) + "px"; };
     addEventListener("pointermove", move); return () => removeEventListener("pointermove", move);
   }, []);
-  const tip = panel ? null : tip3d ?? (scale === "surface" && hover !== null && game.worlds[worldId] ? tileTip(game.worlds[worldId], hover) : null);
+  // Map tooltips only while the pointer is over the map, so one never lingers on top of a menu.
+  const tip = tip3d?.ui ? tip3d : panel || !overMap ? null : tip3d ?? (scale === "surface" && hover !== null && game.worlds[worldId] ? tileTip(game.worlds[worldId], hover) : null);
   useEffect(() => { const el = ref.current; if (!el) return; const w = el.offsetWidth, h = el.offsetHeight; el.style.left = Math.min(innerWidth - w - 8, at.current.x + 16) + "px"; el.style.top = Math.min(innerHeight - h - 8, at.current.y + 18) + "px"; }, [tip]);
   if (!tip) return null;
   return <div className="hovertip" ref={ref} role="tooltip">{tip.kind && <small>{tip.kind}</small>}<b>{tip.title}</b>{tip.lines.map((l, i) => <p key={i}>{l}</p>)}</div>;
