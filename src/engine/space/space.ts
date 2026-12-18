@@ -250,11 +250,13 @@ function outpostSite(g: GameState, b: Body): boolean {
 }
 
 function automateProbes(g: GameState) {
-  const probes = g.ships.filter(s => idleAuto(s) && designOf(g, s.design).hull === "probe").sort((a, b) => a.id - b.id);
+  // Scouts explore like probes; they were left out, so a scout set to Auto just sat still.
+  const explorer = (s: Ship) => { const h = designOf(g, s.design).hull; return h === "probe" || h === "scout"; };
+  const probes = g.ships.filter(s => idleAuto(s) && explorer(s)).sort((a, b) => a.id - b.id);
   const claimedBodies = new Set<number>(), claimedSystems = new Set<number>();
   const claimBody = (id: number) => { claimedBodies.add(id); const sys = g.bodies[id].system; if (!g.systems[sys].explored) claimedSystems.add(sys); };
   for (const other of g.ships) {
-    if (other.civ !== 0 || designOf(g, other.design).hull !== "probe" || probes.includes(other)) continue;
+    if (other.civ !== 0 || !explorer(other) || probes.includes(other)) continue;
     if (other.destBody !== null) claimBody(other.destBody); else if (other.route.length) claimedSystems.add(other.route[other.route.length - 1].sys);
   }
   const surveyBody = (ship: Ship): Body | null => {

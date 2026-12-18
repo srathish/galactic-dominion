@@ -209,3 +209,16 @@ describe("research goal", () => {
     expect(applyCommand(g, { type: "setResearchGoal", tech: target.id })).not.toBeNull();   // already researched
   });
 });
+
+describe("automatic scouts", () => {
+  it("explore new stars by themselves, like probes", () => {
+    const g = newGame(6); g.research.known.push("hyperspace");
+    for (const b of g.bodies) if (b.system === 0) b.surveyed = true;
+    if (!g.designs.some(d => d.hull === "scout")) g.designs.push({ id: "scout", name: "Scout", hull: "scout", weapon: null, defense: null, engine: 1 });
+    const earth = g.bodies.find(b => b.name === "Earth")!, design = g.designs.find(d => d.hull === "scout")!.id;
+    const scout = spawnShip(g, 0, design, 0, earth.id); scout.auto = true;
+    automateShips(g);
+    const dest = scout.destBody !== null ? g.bodies[scout.destBody].system : scout.route.at(-1)?.sys ?? scout.sys;
+    expect(dest).not.toBe(0); expect(g.systems[dest].explored).toBe(false);
+  });
+});
