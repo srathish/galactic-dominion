@@ -4,7 +4,7 @@ import { DISTRICTS } from "../../data/districts";
 import { DEFENSES, EVOLUTIONS, GOVERNMENTS, HULLS, WEAPONS } from "../../data/space";
 import { districtAllowed, districtCost, empireMods, shipCost, syncPopulation, upgradeCost } from "../economy/economy";
 import { processTurn, advanceResearchGoal, researchPath, techAvailable, completeQueueItem, enqueueUpgrade } from "../turns/turn";
-import { colonize, colonyCapacity, designOf, knows, megaAllowed, note, orderMove, canColonize, establishOutpost } from "../space/space";
+import { colonize, colonyCapacity, designOf, knows, megaAllowed, note, orderMove, canColonize, cancelOrders, establishOutpost } from "../space/space";
 import { diplomacyAction } from "../diplomacy/diplomacy";
 import { resolveEvent } from "../events/events";
 import { lacking } from "../../data/advice";
@@ -77,7 +77,17 @@ export function applyCommand(g: GameState, c: Command): string | null {
     case "moveShips": {
       const ships = c.ships.map(id => g.ships.find(s => s.id === id && s.civ === 0)).filter(Boolean); if (!ships.length) return "No ships selected.";
       if (!g.systems[c.sys]) return "No such system."; if (c.body !== null && g.bodies[c.body]?.system !== c.sys) return "That world is in another system."; if (!g.systems[c.sys].seen) return "You cannot see that star yet.";
-      let err: string | null = null, moved = 0; for (const s of ships) { const e = orderMove(g, s!, c.sys, c.body); if (e) err = e; else { moved++; s!.settle = false; s!.auto = false; } } if (!moved) return err; break; }
+      let err: string | null = null, moved = 0; for (const s of ships) { const e = orderMove(g, s!, c.sys, c.body); if (e) { err = e; continue; } moved++;
+        const hull = designOf(g, s!.design).hull, target = c.body !== null ? g.bodies[c.body] : null;
+        // a colony ship sent to a world it can settle settles there; one sent to a world it cannot just parks
+        s!.settle = hull === "colony" && !!target && canColonize(g, target) === null;
+        if (s!.settle && s!.body === c.body && !s!.transit && s!.destBody === null) colonize(g, s!);
+        // sent to a star (no world picked), a ship on Auto stays on Auto and carries on by itself once it arrives
+        if (target || c.sys === s!.sys) s!.auto = false; }
+      if (!moved) return err; break; }
+    case "stopShips": {
+      let n = 0; for (const id of c.ships) { const s = g.ships.find(x => x.id === id && x.civ === 0); if (s && cancelOrders(s)) { s.auto = false; n++; } }
+      if (!n) return "Those ships are already between stars and cannot stop."; break; }
     case "sendColonists": {
       const b = g.bodies[c.body]; if (!b) return "No such world."; const why = canColonize(g, b); if (why) return why;
       const ships = c.ships.map(id => g.ships.find(s => s.id === id && s.civ === 0 && designOf(g, s.design).hull === "colony")).filter(Boolean); if (!ships.length) return "No colony ship selected.";

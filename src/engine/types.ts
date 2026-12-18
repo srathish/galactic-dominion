@@ -80,6 +80,7 @@ export type Command =
   | { type: "sendColonists"; ships: number[]; body: number }
   | { type: "autoColony"; ships: number[]; on: boolean }
   | { type: "autoShip"; ships: number[]; on: boolean }
+  | { type: "stopShips"; ships: number[] }
   | { type: "shipAction"; ship: number; action: "colonize" | "outpost" | "gate" | "scrap" }
   | { type: "startMega"; sys: number; body: number | null; mega: string }
   | { type: "saveDesign"; design: ShipDesign }

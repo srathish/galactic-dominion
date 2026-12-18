@@ -139,10 +139,19 @@ export function moveShips(g: GameState) {
     } else if (ship.destBody !== null) { ship.inSysEta--; if (ship.inSysEta <= 0) { ship.body = ship.destBody; ship.destBody = null; arriveBody(g, ship); } }
   }
 }
+/** A ship ordered to another star that has not left yet: it still sits at its world, so its orders can be changed. */
+export const awaitingDeparture = (s: Ship) => s.transit && s.route.length > 0 && s.body !== null;
+/** Drops a ship's travel orders where it is, if it has not left for another star. */
+export function cancelOrders(ship: Ship): boolean {
+  if (ship.transit && !awaitingDeparture(ship)) return false;
+  ship.route = []; ship.transit = false; ship.destBody = null; ship.settle = false; return true;
+}
 export function orderMove(g: GameState, ship: Ship, sys: number, body: number | null): string | null {
-  if (ship.transit) return "That ship is between stars and cannot change course.";
+  if (ship.transit && !awaitingDeparture(ship)) return "That ship is between stars and cannot change course.";
+  if (awaitingDeparture(ship)) cancelOrders(ship);
   if (sys !== ship.sys) { if (ship.civ === 0 && !canGoInterstellar(g)) return "No interstellar drive yet. Research generation ships, hyperspace or warp drive.";
-    const r = findRoute(g, ship.civ, ship.sys, sys); if (!r || !r.length) return "No route there with your current drives."; ship.route = r; ship.eta = r[0].turns; ship.destBody = body; ship.transit = true; ship.body = null; return null; }
+    // the ship keeps its world until it actually leaves next turn, so the order can still be changed or cancelled
+    const r = findRoute(g, ship.civ, ship.sys, sys); if (!r || !r.length) return "No route there with your current drives."; ship.route = r; ship.eta = r[0].turns; ship.destBody = body; ship.transit = true; return null; }
   ship.route = []; if (body === ship.body) { ship.destBody = null; return null; } ship.destBody = body; ship.inSysEta = ship.civ === 0 ? inSystemTurns(g) : 1; return null;
 }
 

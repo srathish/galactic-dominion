@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame, type ThreeEvent } from "@react-three/fiber";
 import { HULLS, STAR } from "../data/space";
 import { hash2 } from "../engine/rng";
-import { inSystemTurns, shipStats } from "../engine/space/space";
+import { awaitingDeparture, inSystemTurns, shipStats } from "../engine/space/space";
 import type { Body, GameState, Ship, World } from "../engine/types";
 import { useGame } from "../state/store";
 import { disposeMesh, instanced, type Inst } from "./field";
@@ -45,7 +45,7 @@ export function SystemScene({ game, systemId, centerBody = null, centerT = 1, sh
   const textures = useMemo(() => new Map(bodies.map(b => [b.id, bodyTexture(b, b.world !== null ? game.worlds[b.world] : null)])), [texKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => textures.forEach(t => t.dispose()), [textures]);
   const groups = useRef(new Map<number, THREE.Group>()), pos = useRef(new Map<number, THREE.Vector3>()), clock = useRef(0), ring = useRef<THREE.Mesh>(null), root = useRef<THREE.Group>(null);
-  const ships = game.ships.filter(s => s.sys === systemId && !s.transit);
+  const ships = game.ships.filter(s => s.sys === systemId && (!s.transit || awaitingDeparture(s)));
   const shipKey = ships.map(s => s.id + hullRole(game, s.design) + ":" + s.civ).join(",");
   const fleets = useMemo(() => {
     const buckets: Record<"probe" | "colony" | "war" | "builder", Ship[]> = { probe: [], colony: [], war: [], builder: [] };

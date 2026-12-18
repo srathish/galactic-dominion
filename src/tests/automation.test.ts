@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ERAS } from "../data/calendar";
 import { TECHS } from "../data/technologies";
+import { BODY } from "../data/space";
 import { calendar } from "../engine/calendar/calendar";
 import { applyCommand } from "../engine/commands/commands";
 import { EVENTS } from "../engine/events/events";
@@ -220,5 +221,38 @@ describe("automatic scouts", () => {
     automateShips(g);
     const dest = scout.destBody !== null ? g.bodies[scout.destBody].system : scout.route.at(-1)?.sys ?? scout.sys;
     expect(dest).not.toBe(0); expect(g.systems[dest].explored).toBe(false);
+  });
+});
+
+describe("ship orders", () => {
+  it("a colony ship moved to a world it can settle founds a colony when it gets there", () => {
+    const g = newGame(8); hull(g, "colony");
+    const earth = g.bodies.find(b => b.name === "Earth")!, moon = g.bodies.find(b => b.name === "Moon")!;
+    moon.surveyed = true; learn(g, ...Object.values(BODY).map(b => b.colonize).filter((x): x is string => !!x));
+    const ship = spawnShip(g, 0, "colony", 0, earth.id);
+    expect(applyCommand(g, { type: "moveShips", ships: [ship.id], sys: 0, body: moon.id })).toBeNull();
+    expect(ship.settle).toBe(true);
+    end(g, 8);
+    expect(g.ships.includes(ship)).toBe(false); expect(moon.owner).toBe(0);
+  });
+  it("an order to another star can be changed or cancelled until the ship leaves", () => {
+    const g = newGame(9); hull(g, "probe"); learn(g, "hyperspace");
+    const earth = g.bodies.find(b => b.name === "Earth")!, ship = spawnShip(g, 0, "probe", 0, earth.id);
+    const far = g.systems.find(s => s.id !== 0 && s.seen)!;
+    expect(applyCommand(g, { type: "moveShips", ships: [ship.id], sys: far.id, body: null })).toBeNull();
+    expect(ship.body).toBe(earth.id);
+    expect(applyCommand(g, { type: "stopShips", ships: [ship.id] })).toBeNull();
+    expect(ship.route.length).toBe(0); expect(ship.transit).toBe(false); expect(ship.body).toBe(earth.id);
+    applyCommand(g, { type: "moveShips", ships: [ship.id], sys: far.id, body: null }); end(g);
+    if (ship.route.length) expect(applyCommand(g, { type: "stopShips", ships: [ship.id] })).not.toBeNull();
+  });
+  it("a ship on Auto sent to a star stays on Auto; one sent to a world does not", () => {
+    const g = newGame(10); hull(g, "probe"); learn(g, "hyperspace");
+    const earth = g.bodies.find(b => b.name === "Earth")!, mars = g.bodies.find(b => b.name === "Mars")!;
+    const a = spawnShip(g, 0, "probe", 0, earth.id), b = spawnShip(g, 0, "probe", 0, earth.id); a.auto = true; b.auto = true;
+    const far = g.systems.find(s => s.id !== 0 && s.seen)!;
+    applyCommand(g, { type: "moveShips", ships: [a.id], sys: far.id, body: null });
+    applyCommand(g, { type: "moveShips", ships: [b.id], sys: 0, body: mars.id });
+    expect(a.auto).toBe(true); expect(b.auto).toBe(false);
   });
 });

@@ -117,7 +117,7 @@ button,input,select{font:inherit;color:inherit}
 .kscale li.here{border-color:var(--gold)}
 .kscale span,.paths span{color:var(--muted);font-size:12px}
 .fleet .row{align-items:center;margin-bottom:8px}.fleet-list{list-style:none;margin:0 0 6px;padding:0;display:grid;gap:5px}.fleet-list li{display:grid;grid-template-columns:110px 1fr 230px auto auto;gap:8px;align-items:center;padding:6px 9px;border:1px solid var(--line);border-radius:7px}.fleet-list span{color:var(--muted);font-size:12px}.fleet-list select{background:#0d1626;border:1px solid var(--line);border-radius:6px;padding:5px 6px;min-width:0}@media(max-width:760px){.fleet-list li{grid-template-columns:1fr 1fr}}
-.ships-drawer{position:absolute;right:12px;top:112px;width:320px;max-height:calc(100% - 470px);min-height:150px;overflow-y:auto;z-index:4}.ships-drawer header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}.ships-drawer header .row{margin-top:0;flex-wrap:nowrap}.ships-drawer h2 small{color:var(--muted);font-size:13px}.ships-drawer>ul{list-style:none;margin:0 0 6px;padding:0;display:grid;gap:4px}.ships-drawer li .place{display:grid;width:100%;text-align:left;gap:1px;padding:6px 9px;border:1px solid var(--line);border-radius:7px;background:rgba(255,255,255,.02);cursor:pointer}.ships-drawer li .place:hover,.ships-drawer li.on .place{border-color:var(--gold)}.ships-drawer li .place span{font-size:12px}.ships-drawer li .place small{color:var(--muted);font-size:11px}.ships-drawer .ship-lines{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.ships-drawer{position:absolute;right:12px;top:112px;width:330px;max-height:calc(100% - 230px);min-height:150px;overflow-y:auto;z-index:6}.ships-drawer header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}.ships-drawer header .row{margin-top:0;flex-wrap:nowrap}.ships-drawer h2 small{color:var(--muted);font-size:13px}.ships-drawer>ul{list-style:none;margin:0 0 6px;padding:0;display:grid;gap:4px}.ships-drawer li .place{display:grid;width:100%;text-align:left;gap:1px;padding:6px 9px;border:1px solid var(--line);border-radius:7px;background:rgba(255,255,255,.02);cursor:pointer}.ships-drawer li .place:hover,.ships-drawer li.on .place{border-color:var(--gold)}.ships-drawer li .place span{font-size:12px}.ships-drawer li .place small{color:var(--muted);font-size:11px}.ships-drawer .ship-lines{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
 .paths{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px}
 
 .techweb{display:grid;gap:10px;min-width:0}
@@ -213,3 +213,12 @@ select option{background:#0d1422;color:#e6ebf5}
 
 .plate-ships { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .plate-ships:hover { color: #fff; text-decoration-style: solid; }
+
+.fleet-tabs{display:flex;gap:4px;flex-wrap:wrap;margin:4px 0 8px}.fleet-tabs .chip b{margin-left:4px;opacity:.8}.fleet-tabs .chip.warn:not(.on){border-color:var(--gold);color:var(--gold)}
+.ships-drawer .btn.wide{width:100%;margin-bottom:8px}
+.fleet-group h4{display:flex;justify-content:space-between;align-items:center;margin:10px 0 4px}.fleet-group h4 small{color:var(--muted);margin-left:4px}
+.fleet-group ul{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.fleet-row{display:flex;align-items:center;gap:6px;padding:5px 6px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.03)}.fleet-row.on{border-color:var(--gold)}
+.fleet-name{flex:1;min-width:0;text-align:left;background:none;border:0;padding:0;color:inherit;cursor:pointer;display:grid}.fleet-name small{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fleet-name:hover b{color:var(--gold)}
+.fleet-acts{display:flex;gap:3px}.fleet-acts .chip{padding:2px 8px;font-size:12px}
+.muted.small{font-size:12px;margin:2px 0 6px}
