@@ -31,20 +31,25 @@ export function forces(g: GameState, civ: number, sys: number): Unit[] {
   return units;
 }
 /** One turn of fighting between two civilizations in a system: up to five rounds of simultaneous fire. */
-export function battle(g: GameState, sys: number, a: number, b: number): BattleReport | null {
-  const A = side(g, a, sys), B = side(g, b, sys); if (!A.length || !B.length) return null;
+/** Every shot of a battle, for replays: which side fired, from which unit at which, how hard, and what with. Units are numbered as in forces(). */
+export interface Shot { round: number; side: "a" | "b"; from: number; to: number; dmg: number; weapon: string | null; }
+export interface BattleLog { a: Unit[]; b: Unit[]; shots: Shot[]; hpAfterRound: { a: number[]; b: number[] }[]; }
+export function battle(g: GameState, sys: number, a: number, b: number, log?: BattleLog): BattleReport | null {
+  const A = side(g, a, sys), B = side(g, b, sys);
+  if (log) { log.a = A.map(u => ({ ...u })); log.b = B.map(u => ({ ...u })); log.shots = []; log.hpAfterRound = []; } if (!A.length || !B.length) return null;
   if (!A.some(u => u.atk > 0) && !B.some(u => u.atk > 0)) return null;
   const report: BattleReport = { turn: g.turn, sys, a, b, rounds: [], aLost: 0, bLost: 0, winner: null }, total = (u: Unit[]) => u.reduce((s, x) => s + Math.max(0, x.hp), 0);
-  const volley = (from: Unit[], to: Unit[], round: number, salt: number): number => {
+  const volley = (from: Unit[], to: Unit[], round: number, salt: number): number => { const sideKey = from === A ? "a" : "b";
     const targets = to.filter(u => u.hp > 0 && !(round === 0 && u.defense === "stealth")); if (!targets.length) return 0; let dealt = 0;
     from.forEach((u, i) => { if (u.hp <= 0 || u.atk <= 0) return; const t = targets[(i + round) % targets.length], vs = u.weapon ? WEAPONS[u.weapon].vs[t.defense ?? "none"] ?? 1 : 1;
-      const d = u.atk * vs * (0.85 + roll(g, sys * 97 + i + round * 13, salt) * 0.3); (t as Unit & { pending?: number }).pending = ((t as Unit & { pending?: number }).pending ?? 0) + d; dealt += d; });
+      const d = u.atk * vs * (0.85 + roll(g, sys * 97 + i + round * 13, salt) * 0.3); (t as Unit & { pending?: number }).pending = ((t as Unit & { pending?: number }).pending ?? 0) + d; dealt += d; log?.shots.push({ round, side: sideKey, from: i, to: to.indexOf(t), dmg: Math.round(d), weapon: u.weapon }); });
     return dealt;
   };
   for (let r = 0; r < 5 && total(A) > 0 && total(B) > 0; r++) {
     const aDmg = volley(A, B, r, 3), bDmg = volley(B, A, r, 5);
     for (const u of [...A, ...B] as (Unit & { pending?: number })[]) { if (u.pending) { u.hp -= u.pending; u.pending = 0; } if (u.hp > 0 && u.defense === "shields") u.hp = Math.min(u.max, u.hp + u.max * 0.08); }
     report.rounds.push({ aHp: Math.round(total(A)), bHp: Math.round(total(B)), aDmg: Math.round(aDmg), bDmg: Math.round(bDmg) });
+    log?.hpAfterRound.push({ a: A.map(u => Math.max(0, Math.round(u.hp))), b: B.map(u => Math.max(0, Math.round(u.hp))) });
   }
   for (const [units, key] of [[A, "aLost"], [B, "bLost"]] as const) for (const u of units) { if (!u.ship) continue; if (u.hp <= 0) { g.ships.splice(g.ships.indexOf(u.ship), 1); report[key]++; } else u.ship.hp = Math.round(u.hp); }
   const aUp = A.some(u => u.hp > 0), bUp = B.some(u => u.hp > 0);

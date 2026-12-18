@@ -8,7 +8,9 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "sim": "tsx scripts/simulate.ts"
+    "sim": "tsx scripts/simulate.ts",
+    "lab:warfare": "vite labs/warfare",
+    "build:labs": "vite build labs/warfare --outDir ../../dist-labs/warfare --emptyOutDir --base ./"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
