@@ -3,12 +3,12 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame, type ThreeEvent } from "@react-three/fiber";
 import { HULLS, STAR } from "../data/space";
 import { hash2 } from "../engine/rng";
-import { inSystemTurns, shipStats } from "../engine/space/space";
+import { awaitingDeparture, inSystemTurns, shipStats } from "../engine/space/space";
 import type { Body, GameState, Ship, World } from "../engine/types";
 import { useGame } from "../state/store";
 import { disposeMesh, instanced, type Inst } from "./field";
 import { labelPos } from "./labels";
-import { anomalyTip, bodyTip, defenseTip, gateTip, hoverTip, megaTip, naturalRingTip, starTip } from "./tips";
+import { fleetShipTip, anomalyTip, bodyTip, defenseTip, gateTip, hoverTip, megaTip, naturalRingTip, starTip } from "./tips";
 import { discoveredSystems, inSystemProgress, moonRadius } from "./zoom";
 
 const TILE_RGB: Record<string, string> = { deepOcean: "#12395c", ocean: "#1c5478", coast: "#3b8f9a", plains: "#a3ad62", grassland: "#73a64e", forest: "#4f7d3c", jungle: "#3c7a3e", desert: "#dcc183", hills: "#8e9460", mountains: "#857b6e", tundra: "#a8ad97", ice: "#eef3f8", regolith: "#8d8d92", dust: "#b5673f", lava: "#5a2a1c", toxic: "#8a9a3c" };
@@ -45,7 +45,7 @@ export function SystemScene({ game, systemId, centerBody = null, centerT = 1, sh
   const textures = useMemo(() => new Map(bodies.map(b => [b.id, bodyTexture(b, b.world !== null ? game.worlds[b.world] : null)])), [texKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => textures.forEach(t => t.dispose()), [textures]);
   const groups = useRef(new Map<number, THREE.Group>()), pos = useRef(new Map<number, THREE.Vector3>()), clock = useRef(0), ring = useRef<THREE.Mesh>(null), root = useRef<THREE.Group>(null);
-  const ships = game.ships.filter(s => s.sys === systemId && !s.transit);
+  const ships = game.ships.filter(s => s.sys === systemId && (!s.transit || awaitingDeparture(s)));
   const shipKey = ships.map(s => s.id + hullRole(game, s.design) + ":" + s.civ).join(",");
   const fleets = useMemo(() => {
     const buckets: Record<"probe" | "colony" | "war" | "builder", Ship[]> = { probe: [], colony: [], war: [], builder: [] };
@@ -61,6 +61,13 @@ export function SystemScene({ game, systemId, centerBody = null, centerT = 1, sh
     };
   }, [shipKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { for (const k of ["probe", "colony", "war", "builder"] as const) disposeMesh(fleets[k]); }, [fleets]);
+  // Ships on the map: hover says what one is and does; clicking one of yours selects it for orders.
+  const shipAt = (k: "probe" | "colony" | "war" | "builder", e: ThreeEvent<PointerEvent | MouseEvent>) => (e.instanceId !== undefined ? fleets.lists[k][e.instanceId] : undefined);
+  const shipHandlers = (k: "probe" | "colony" | "war" | "builder") => ({
+    onPointerMove: (e: ThreeEvent<PointerEvent>) => { const s = shipAt(k, e); if (!s) return; e.stopPropagation(); const g = useGame.getState().game, live = g.ships.find(x => x.id === s.id); if (live) useGame.getState().setTip(fleetShipTip(g, live)); document.body.style.cursor = live?.civ === 0 ? "pointer" : ""; },
+    onPointerOut: () => { useGame.getState().setTip(null); document.body.style.cursor = ""; },
+    onClick: (e: ThreeEvent<MouseEvent>) => { const s = shipAt(k, e); if (!s) return; e.stopPropagation(); const u = useGame.getState(), live = u.game.ships.find(x => x.id === s.id); if (!live || live.civ !== 0) return; if (live.body !== null) u.selectBody(live.body); u.selectShips([live.id]); }
+  });
   const belt = useMemo(() => { const items: Inst[] = []; for (const b of bodies) if (b.type === "belt") for (let i = 0; i < 260; i++) { const a = hash2(i, 1, b.seed) * 6.283, r = orbitR(b) + (hash2(i, 2, b.seed) - 0.5) * 2.2, s = 0.08 + hash2(i, 3, b.seed) * 0.16; items.push({ p: [Math.cos(a) * r, (hash2(i, 4, b.seed) - 0.5) * 0.5, Math.sin(a) * r], s: [s, s * 0.7, s], ry: a, c: "#8c8377" }); } return instanced(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }), items, false); }, [systemId]); // eslint-disable-line react-hooks/exhaustive-deps
   const m = useMemo(() => new THREE.Matrix4(), []), q = useMemo(() => new THREE.Quaternion(), []), sc = useMemo(() => new THREE.Vector3(1, 1, 1), []), p = useMemo(() => new THREE.Vector3(), []), look = useMemo(() => new THREE.Object3D(), []), goal = useMemo(() => new THREE.Vector3(), []);
   const shown = useRef(new Map<number, THREE.Vector3>()), stamps = useRef(new Map<number, { eta: number; t: number }>());
@@ -95,7 +102,7 @@ export function SystemScene({ game, systemId, centerBody = null, centerT = 1, sh
       cur.lerp(goal, 0.18);
       m.compose(cur, q, sc); fleets[key].setMatrixAt(i, m);
     });
-    for (const key of ["probe", "colony", "war", "builder"] as const) fleets[key].instanceMatrix.needsUpdate = true;
+    for (const key of ["probe", "colony", "war", "builder"] as const) { fleets[key].instanceMatrix.needsUpdate = true; if (fleets[key].count) fleets[key].computeBoundingSphere(); } // keep the hit area with the ships so they can be clicked
     if (root.current) {
       const e = centerBody !== null ? pos.current.get(centerBody) : null;
       if (e) root.current.position.set(-e.x * (1 - centerT), -e.y * (1 - centerT), -e.z * (1 - centerT)); else root.current.position.set(0, 0, 0);
@@ -132,7 +139,7 @@ export function SystemScene({ game, systemId, centerBody = null, centerT = 1, sh
           {megas.filter(x => x.body === b.id && x.stage > 0).map(x => x.id === "orbitalRing" ? <mesh key={x.id} rotation-x={Math.PI / 2} {...hoverTip(() => megaTip(game, sys, x.id))}><torusGeometry args={[bodyR(b) * 1.5, 0.05, 8, 64, (Math.PI * 2 * x.stage) / 3]} /><meshStandardMaterial color="#e6edf7" emissive="#ffe9b0" emissiveIntensity={0.5} /></mesh> : <mesh key={x.id} position={[0, bodyR(b) + 0.9, 0]} {...hoverTip(() => megaTip(game, sys, x.id))}><cylinderGeometry args={[0.03, 0.03, 1.8, 6]} /><meshStandardMaterial color="#e6edf7" emissive="#ffe9b0" emissiveIntensity={0.6} /></mesh>)}
         </group>
       ))}
-      <primitive object={belt} /><primitive object={fleets.probe} /><primitive object={fleets.colony} /><primitive object={fleets.war} /><primitive object={fleets.builder} /><primitive object={swarm} {...hoverTip(() => megaTip(game, sys, "dysonSwarm"))} />
+      <primitive object={belt} />{(["probe", "colony", "war", "builder"] as const).map(k => <primitive key={k} object={fleets[k]} {...shipHandlers(k)} />)}<primitive object={swarm} {...hoverTip(() => megaTip(game, sys, "dysonSwarm"))} />
       {defenses > 0 && <group>{Array.from({ length: Math.min(7, defenses) }, (_, i) => { const a = (i / Math.min(7, defenses)) * Math.PI * 2, r = 4.4; return <mesh key={i} position={[Math.cos(a) * r, 0.35, Math.sin(a) * r]} rotation={[0, -a, 0]} {...hoverTip(() => defenseTip(game, sys))}><boxGeometry args={[0.22, 0.08, 0.36]} /><meshStandardMaterial color={game.civs[sys.owner!]?.color ?? "#c9d4e4"} emissive={game.civs[sys.owner!]?.color ?? "#9bb4d0"} emissiveIntensity={0.25} /></mesh>; })}</group>}
       {stage("dysonSphere") > 0 && <mesh {...hoverTip(() => megaTip(game, sys, "dysonSphere"))}><icosahedronGeometry args={[5.2, 2]} /><meshBasicMaterial color="#ffcf70" wireframe transparent opacity={0.15 + stage("dysonSphere") * 0.15} /></mesh>}
       {stage("matrioshka") > 0 && [6.2, 7, 7.8, 8.6].slice(0, stage("matrioshka")).map(r => <mesh key={r} {...hoverTip(() => megaTip(game, sys, "matrioshka"))}><icosahedronGeometry args={[r, 1]} /><meshBasicMaterial color="#7fe0ff" wireframe transparent opacity={0.25} /></mesh>)}

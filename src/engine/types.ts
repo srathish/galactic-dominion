@@ -70,6 +70,7 @@ export interface Note { turn: number; text: string; kind: "info" | "good" | "war
 export interface BattleReport { turn: number; sys: number; a: number; b: number; rounds: { aHp: number; bHp: number; aDmg: number; bDmg: number }[]; aLost: number; bLost: number; winner: number | null; }
 export type Command =
   | { type: "setResearch"; tech: string }
+  | { type: "setResearchGoal"; tech: string | null }
   | { type: "queueDistrict"; world: number; settlement: number; district: DistrictId; tile: number }
   | { type: "queueShip"; world: number; settlement: number; design: string }
   | { type: "queueSettler"; world: number; settlement: number }
@@ -79,6 +80,7 @@ export type Command =
   | { type: "sendColonists"; ships: number[]; body: number }
   | { type: "autoColony"; ships: number[]; on: boolean }
   | { type: "autoShip"; ships: number[]; on: boolean }
+  | { type: "stopShips"; ships: number[] }
   | { type: "shipAction"; ship: number; action: "colonize" | "outpost" | "gate" | "scrap" }
   | { type: "startMega"; sys: number; body: number | null; mega: string }
   | { type: "saveDesign"; design: ShipDesign }
@@ -97,7 +99,8 @@ export interface GameState {
   worlds: World[]; bodies: Body[]; systems: StarSystem[]; ships: Ship[]; designs: ShipDesign[]; civs: Civ[];
   stock: { credits: number; minerals: number; culture: number; influence: number };
   income: Yields;
-  research: { current: string | null; progress: number; known: string[] };
+  /** goal: a technology further down the web; research then works through everything it needs, cheapest step first. */
+  research: { current: string | null; progress: number; known: string[]; goal?: string | null };
   government: string; evolution: string | null; ascension: number;
   globalPopulation: number; stability: number; baseEnergy: number;
   event: { id: string; data: number } | null; fired: string[];

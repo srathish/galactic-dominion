@@ -1,13 +1,13 @@
 import { useGame } from "../state/store";
 import { BODY, DISCOVERIES, HULLS, MEGAS, STAR } from "../data/space";
-import { canColonize, colonyCapacity, designOf, findRoute, megaAllowed, shipStats, sysDist, knows } from "../engine/space/space";
+import { awaitingDeparture, canColonize, colonyCapacity, designOf, findRoute, megaAllowed, shipStats, sysDist, knows } from "../engine/space/space";
 import type { GameState, Ship } from "../engine/types";
 import { Dot } from "./common";
 
 function ShipRow({ game, ship }: { game: GameState; ship: Ship }) {
   const picked = useGame(s => s.selectedShips), st = useGame.getState(), stats = shipStats(game, ship), on = picked.includes(ship.id);
-  const where = ship.transit ? `in transit to ${game.systems[ship.route[0]?.sys ?? ship.sys].name}, ${ship.eta} turn${ship.eta === 1 ? "" : "s"}` : ship.destBody !== null ? `flying to ${game.bodies[ship.destBody].name}, ${ship.inSysEta} turn${ship.inSysEta === 1 ? "" : "s"}` : ship.body !== null ? `at ${game.bodies[ship.body].name}` : `in ${game.systems[ship.sys].name}`;
-  return <div className={"shiprow" + (on ? " on" : "")}><label><input type="checkbox" checked={on} disabled={ship.transit} onChange={() => st.selectShips(on ? picked.filter(i => i !== ship.id) : [...picked, ship.id])} /><span><b>{stats.name}</b><small>{where} · hull {ship.hp} of {stats.maxHp}{stats.atk > 0 ? ` · attack ${stats.atk.toFixed(0)}` : ""}</small></span></label><button type="button" className={"chip" + (ship.auto ? " on" : "")} aria-pressed={!!ship.auto} aria-label={`${ship.auto ? "Stop automating" : "Automate"} ${stats.name}`} onClick={() => st.dispatch({ type: "autoShip", ships: [ship.id], on: !ship.auto })}>Auto</button></div>;
+  const left = ship.eta + ship.route.slice(1).reduce((a, h) => a + h.turns, 0), where = ship.transit ? `${awaitingDeparture(ship) ? "leaving for" : "flying to"} ${ship.destBody !== null ? game.bodies[ship.destBody].name + ", " : ""}${game.systems[ship.route[ship.route.length - 1]?.sys ?? ship.sys].name}, ${left} turn${left === 1 ? "" : "s"}` : ship.destBody !== null ? `flying to ${game.bodies[ship.destBody].name}, ${ship.inSysEta} turn${ship.inSysEta === 1 ? "" : "s"}` : ship.body !== null ? `at ${game.bodies[ship.body].name}` : `in ${game.systems[ship.sys].name}`;
+  return <div className={"shiprow" + (on ? " on" : "")}><label><input type="checkbox" checked={on} disabled={ship.transit && !awaitingDeparture(ship)} onChange={() => st.selectShips(on ? picked.filter(i => i !== ship.id) : [...picked, ship.id])} /><span><b>{stats.name}</b><small>{where} · hull {ship.hp} of {stats.maxHp}{stats.atk > 0 ? ` · attack ${stats.atk.toFixed(0)}` : ""}</small></span></label><button type="button" className={"chip" + (ship.auto ? " on" : "")} aria-pressed={!!ship.auto} aria-label={`${ship.auto ? "Stop automating" : "Automate"} ${stats.name}`} onClick={() => st.dispatch({ type: "autoShip", ships: [ship.id], on: !ship.auto })}>Auto</button></div>;
 }
 /** Selection panel for the solar system and galaxy views: worlds, ships, orders, outposts, gates and megastructures. */
 export function SpacePanel({ game }: { game: GameState }) {
@@ -23,7 +23,7 @@ export function SpacePanel({ game }: { game: GameState }) {
       <h4>Your ships {scale === "galaxy" ? "here" : "in this system"}</h4>
       {here.length === 0 && <p className="muted">None. Ships are built at a Spaceport and appear in orbit of their world.</p>}
       <div className="rows">{here.map(s => <ShipRow key={s.id} game={game} ship={s} />)}</div>
-      {here.length > 1 && <div className="row"><button className="btn tiny" onClick={() => st.selectShips(here.filter(s => !s.transit).map(s => s.id))}>Select all here</button><button className={"btn tiny" + (here.every(s => s.auto) ? "" : " gold")} onClick={() => { const on = !here.every(s => s.auto); st.dispatch({ type: "autoShip", ships: here.map(s => s.id), on }); }}>{here.every(s => s.auto) ? "Stop auto here" : "Auto all here"}</button></div>}
+      {here.length > 1 && <div className="row"><button className="btn tiny" onClick={() => st.selectShips(here.filter(s => !s.transit || awaitingDeparture(s)).map(s => s.id))}>Select all here</button><button className={"btn tiny" + (here.every(s => s.auto) ? "" : " gold")} onClick={() => { const on = !here.every(s => s.auto); st.dispatch({ type: "autoShip", ships: here.map(s => s.id), on }); }}>{here.every(s => s.auto) ? "Stop auto here" : "Auto all here"}</button></div>}
       {sel.length > 0 && (<>
         <h4>{sel.length} ship{sel.length === 1 ? "" : "s"} selected</h4>
         {sel.some(s => s.sys !== sysId) && <div className="rows">{sel.filter(s => s.sys !== sysId).map(s => <ShipRow key={s.id} game={game} ship={s} />)}</div>}
