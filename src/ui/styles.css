@@ -202,3 +202,8 @@ select option{background:#0d1422;color:#e6ebf5}
 
 @media(max-width:1380px){.stat .lab{display:none}.stats{gap:4px 16px}}
 .toast{top:auto;bottom:22px;max-width:min(520px,60vw);text-align:center}
+
+.hovertip{position:fixed;left:0;top:0;z-index:40;pointer-events:none;max-width:290px;background:rgba(9,14,25,.94);border:1px solid rgba(226,178,74,.55);border-radius:8px;padding:8px 11px;box-shadow:0 6px 18px rgba(0,0,0,.45);font-size:12.5px;line-height:1.4}
+.hovertip small{display:block;color:var(--gold,#e2b24a);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:1px}
+.hovertip b{display:block;font-size:14px;margin-bottom:3px}
+.hovertip p{margin:2px 0 0;color:#c4cede}

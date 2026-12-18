@@ -8,6 +8,7 @@ import type { Body, GameState, Ship, World } from "../engine/types";
 import { useGame } from "../state/store";
 import { disposeMesh, instanced, type Inst } from "./field";
 import { labelPos } from "./labels";
+import { anomalyTip, bodyTip, defenseTip, gateTip, hoverTip, megaTip, naturalRingTip, starTip } from "./tips";
 import { discoveredSystems, inSystemProgress, moonRadius } from "./zoom";
 
 const TILE_RGB: Record<string, string> = { deepOcean: "#12395c", ocean: "#1c5478", coast: "#3b8f9a", plains: "#a3ad62", grassland: "#73a64e", forest: "#4f7d3c", jungle: "#3c7a3e", desert: "#dcc183", hills: "#8e9460", mountains: "#857b6e", tundra: "#a8ad97", ice: "#eef3f8", regolith: "#8d8d92", dust: "#b5673f", lava: "#5a2a1c", toxic: "#8a9a3c" };
@@ -117,28 +118,28 @@ export function SystemScene({ game, systemId, centerBody = null, centerT = 1, sh
   return (
     <group ref={root}>
       <ambientLight intensity={0.22} /><pointLight position={[0, 0, 0]} intensity={dead ? 0.6 : 3.2} decay={0} color={star.color} />
-      <mesh onClick={e => pick(e, null)}><sphereGeometry args={[2.3 * star.size, 32, 20]} /><meshBasicMaterial color={dead ? "#050208" : star.color} fog={false} /></mesh>
+      <mesh onClick={e => pick(e, null)} {...hoverTip(() => starTip(game, sys))}><sphereGeometry args={[2.3 * star.size, 32, 20]} /><meshBasicMaterial color={dead ? "#050208" : star.color} fog={false} /></mesh>
       <mesh><sphereGeometry args={[3.4 * star.size, 32, 20]} /><meshBasicMaterial color={star.color} transparent opacity={dead ? 0.5 : 0.16} side={THREE.BackSide} depthWrite={false} blending={THREE.AdditiveBlending} /></mesh>
       {dead && <mesh rotation-x={Math.PI / 2.3}><torusGeometry args={[4.2, 0.9, 2, 64]} /><meshBasicMaterial color="#ff9a4d" transparent opacity={0.7} /></mesh>}
       {bodies.filter(b => b.parent === null).map(b => <mesh key={"o" + b.id} rotation-x={Math.PI / 2}><ringGeometry args={[orbitR(b) - 0.03, orbitR(b) + 0.03, 128]} /><meshBasicMaterial color="#7fa0d0" transparent opacity={b.type === "belt" ? 0 : 0.22} side={THREE.DoubleSide} depthWrite={false} /></mesh>)}
       {bodies.filter(b => b.type !== "belt").map(b => (
         <group key={b.id} ref={g => { if (g) groups.current.set(b.id, g); else groups.current.delete(b.id); }}>
-          <mesh onClick={e => pick(e, b.id)} onDoubleClick={e => { e.stopPropagation(); if (b.world !== null && game.worlds[b.world].owner === 0) useGame.getState().goTo("surface", b.world); }}><sphereGeometry args={[bodyR(b), 32, 20]} /><meshStandardMaterial map={textures.get(b.id)} roughness={0.9} /></mesh>
+          <mesh {...hoverTip(() => bodyTip(game, b))} onClick={e => pick(e, b.id)} onDoubleClick={e => { e.stopPropagation(); if (b.world !== null && game.worlds[b.world].owner === 0) useGame.getState().goTo("surface", b.world); }}><sphereGeometry args={[bodyR(b), 32, 20]} /><meshStandardMaterial map={textures.get(b.id)} roughness={0.9} /></mesh>
           {(b.type === "terran" || b.type === "ocean" || b.type === "toxic" || b.type === "ring") && <mesh><sphereGeometry args={[bodyR(b) * 1.07, 24, 16]} /><meshBasicMaterial color={b.type === "toxic" ? "#c9d36a" : "#8fc4ff"} transparent opacity={0.18} side={THREE.BackSide} depthWrite={false} /></mesh>}
-          {b.type === "gas" && b.size >= 4 && b.orbit % 2 === 1 && <mesh rotation-x={Math.PI / 2.4}><ringGeometry args={[bodyR(b) * 1.35, bodyR(b) * 2.1, 64]} /><meshBasicMaterial color="#d9c59a" transparent opacity={0.55} side={THREE.DoubleSide} /></mesh>}
+          {b.type === "gas" && b.size >= 4 && b.orbit % 2 === 1 && <mesh rotation-x={Math.PI / 2.4} {...hoverTip(() => naturalRingTip(b))}><ringGeometry args={[bodyR(b) * 1.35, bodyR(b) * 2.1, 64]} /><meshBasicMaterial color="#d9c59a" transparent opacity={0.55} side={THREE.DoubleSide} /></mesh>}
           {b.owner !== null && <mesh rotation-x={Math.PI / 2}><ringGeometry args={[bodyR(b) + 0.32, bodyR(b) + 0.42, 48]} /><meshBasicMaterial color={game.civs[b.owner]?.color ?? "#fff"} side={THREE.DoubleSide} /></mesh>}
-          {b.outpost && <mesh position={[bodyR(b) + 0.55, 0.35, 0]}><boxGeometry args={[0.3, 0.12, 0.5]} /><meshStandardMaterial color="#d6dbe3" emissive="#7fb0e6" emissiveIntensity={0.4} /></mesh>}
-          {megas.filter(x => x.body === b.id && x.stage > 0).map(x => x.id === "orbitalRing" ? <mesh key={x.id} rotation-x={Math.PI / 2}><torusGeometry args={[bodyR(b) * 1.5, 0.05, 8, 64, (Math.PI * 2 * x.stage) / 3]} /><meshStandardMaterial color="#e6edf7" emissive="#ffe9b0" emissiveIntensity={0.5} /></mesh> : <mesh key={x.id} position={[0, bodyR(b) + 0.9, 0]}><cylinderGeometry args={[0.03, 0.03, 1.8, 6]} /><meshStandardMaterial color="#e6edf7" emissive="#ffe9b0" emissiveIntensity={0.6} /></mesh>)}
+          {b.outpost && <mesh position={[bodyR(b) + 0.55, 0.35, 0]} {...hoverTip(() => ({ title: "Outpost", kind: b.name, lines: ["A small station that claims this world and adds its resources to your empire."] }))}><boxGeometry args={[0.3, 0.12, 0.5]} /><meshStandardMaterial color="#d6dbe3" emissive="#7fb0e6" emissiveIntensity={0.4} /></mesh>}
+          {megas.filter(x => x.body === b.id && x.stage > 0).map(x => x.id === "orbitalRing" ? <mesh key={x.id} rotation-x={Math.PI / 2} {...hoverTip(() => megaTip(game, sys, x.id))}><torusGeometry args={[bodyR(b) * 1.5, 0.05, 8, 64, (Math.PI * 2 * x.stage) / 3]} /><meshStandardMaterial color="#e6edf7" emissive="#ffe9b0" emissiveIntensity={0.5} /></mesh> : <mesh key={x.id} position={[0, bodyR(b) + 0.9, 0]} {...hoverTip(() => megaTip(game, sys, x.id))}><cylinderGeometry args={[0.03, 0.03, 1.8, 6]} /><meshStandardMaterial color="#e6edf7" emissive="#ffe9b0" emissiveIntensity={0.6} /></mesh>)}
         </group>
       ))}
-      <primitive object={belt} /><primitive object={fleets.probe} /><primitive object={fleets.colony} /><primitive object={fleets.war} /><primitive object={fleets.builder} /><primitive object={swarm} />
-      {defenses > 0 && <group>{Array.from({ length: Math.min(7, defenses) }, (_, i) => { const a = (i / Math.min(7, defenses)) * Math.PI * 2, r = 4.4; return <mesh key={i} position={[Math.cos(a) * r, 0.35, Math.sin(a) * r]} rotation={[0, -a, 0]}><boxGeometry args={[0.22, 0.08, 0.36]} /><meshStandardMaterial color={game.civs[sys.owner!]?.color ?? "#c9d4e4"} emissive={game.civs[sys.owner!]?.color ?? "#9bb4d0"} emissiveIntensity={0.25} /></mesh>; })}</group>}
-      {stage("dysonSphere") > 0 && <mesh><icosahedronGeometry args={[5.2, 2]} /><meshBasicMaterial color="#ffcf70" wireframe transparent opacity={0.15 + stage("dysonSphere") * 0.15} /></mesh>}
-      {stage("matrioshka") > 0 && [6.2, 7, 7.8, 8.6].slice(0, stage("matrioshka")).map(r => <mesh key={r}><icosahedronGeometry args={[r, 1]} /><meshBasicMaterial color="#7fe0ff" wireframe transparent opacity={0.25} /></mesh>)}
-      {megas.some(x => x.id === "ringworld" && x.stage > 0) && <mesh rotation-x={Math.PI / 2}><torusGeometry args={[7 + 2.5 * 4.4, 0.35, 6, 160, (Math.PI * 2 * stage("ringworld")) / 5]} /><meshStandardMaterial color="#6fa24a" emissive="#2f6a3a" emissiveIntensity={0.4} /></mesh>}
-      {stage("stellarEngine") > 0 && <mesh position={[0, -4.5, 0]}><coneGeometry args={[3.5, 2.5, 24, 1, true]} /><meshBasicMaterial color="#ffb86b" wireframe transparent opacity={0.5} /></mesh>}
-      {(sys.gate || megas.some(x => x.id === "nexus" || x.id === "genesisGate")) && <mesh position={[0, 2, -(orbitR(bodies[bodies.length - 1] ?? ({ orbit: 3 } as Body)) + 5)]}><torusGeometry args={[megas.some(x => x.id === "genesisGate") ? 3 : 1.6, 0.16, 10, 48]} /><meshBasicMaterial color={megas.some(x => x.id === "genesisGate") ? "#ff7ae0" : "#b58cff"} /></mesh>}
-      {megas.some(x => x.id === "artificialStar" && x.stage > 0) && <mesh position={[18, 3, -14]}><sphereGeometry args={[0.9, 20, 14]} /><meshBasicMaterial color="#fff1c9" /></mesh>}
+      <primitive object={belt} /><primitive object={fleets.probe} /><primitive object={fleets.colony} /><primitive object={fleets.war} /><primitive object={fleets.builder} /><primitive object={swarm} {...hoverTip(() => megaTip(game, sys, "dysonSwarm"))} />
+      {defenses > 0 && <group>{Array.from({ length: Math.min(7, defenses) }, (_, i) => { const a = (i / Math.min(7, defenses)) * Math.PI * 2, r = 4.4; return <mesh key={i} position={[Math.cos(a) * r, 0.35, Math.sin(a) * r]} rotation={[0, -a, 0]} {...hoverTip(() => defenseTip(game, sys))}><boxGeometry args={[0.22, 0.08, 0.36]} /><meshStandardMaterial color={game.civs[sys.owner!]?.color ?? "#c9d4e4"} emissive={game.civs[sys.owner!]?.color ?? "#9bb4d0"} emissiveIntensity={0.25} /></mesh>; })}</group>}
+      {stage("dysonSphere") > 0 && <mesh {...hoverTip(() => megaTip(game, sys, "dysonSphere"))}><icosahedronGeometry args={[5.2, 2]} /><meshBasicMaterial color="#ffcf70" wireframe transparent opacity={0.15 + stage("dysonSphere") * 0.15} /></mesh>}
+      {stage("matrioshka") > 0 && [6.2, 7, 7.8, 8.6].slice(0, stage("matrioshka")).map(r => <mesh key={r} {...hoverTip(() => megaTip(game, sys, "matrioshka"))}><icosahedronGeometry args={[r, 1]} /><meshBasicMaterial color="#7fe0ff" wireframe transparent opacity={0.25} /></mesh>)}
+      {megas.some(x => x.id === "ringworld" && x.stage > 0) && <mesh rotation-x={Math.PI / 2} {...hoverTip(() => megaTip(game, sys, "ringworld"))}><torusGeometry args={[7 + 2.5 * 4.4, 0.35, 6, 160, (Math.PI * 2 * stage("ringworld")) / 5]} /><meshStandardMaterial color="#6fa24a" emissive="#2f6a3a" emissiveIntensity={0.4} /></mesh>}
+      {stage("stellarEngine") > 0 && <mesh position={[0, -4.5, 0]} {...hoverTip(() => megaTip(game, sys, "stellarEngine"))}><coneGeometry args={[3.5, 2.5, 24, 1, true]} /><meshBasicMaterial color="#ffb86b" wireframe transparent opacity={0.5} /></mesh>}
+      {(sys.gate || megas.some(x => x.id === "nexus" || x.id === "genesisGate")) && <mesh position={[0, 2, -(orbitR(bodies[bodies.length - 1] ?? ({ orbit: 3 } as Body)) + 5)]} {...hoverTip(() => gateTip(game, sys))}><torusGeometry args={[megas.some(x => x.id === "genesisGate") ? 3 : 1.6, 0.16, 10, 48]} /><meshBasicMaterial color={megas.some(x => x.id === "genesisGate") ? "#ff7ae0" : "#b58cff"} /></mesh>}
+      {megas.some(x => x.id === "artificialStar" && x.stage > 0) && <mesh position={[18, 3, -14]} {...hoverTip(() => megaTip(game, sys, "artificialStar"))}><sphereGeometry args={[0.9, 20, 14]} /><meshBasicMaterial color="#fff1c9" /></mesh>}
       <mesh ref={ring} rotation-x={Math.PI / 2} visible={false}><torusGeometry args={[2.6, 0.045, 6, 6]} /><meshBasicMaterial color="#ffd978" /></mesh>
       <Starfield />
     </group>
@@ -170,6 +171,7 @@ export function GalaxyScene({ game, showLabels = true }: { game: GameState; show
     for (const [k, n] of by) { const [sid, civ] = k.split(":").map(Number), s = game.systems[sid], r = 0.7 + Math.min(1.2, n * 0.12); items.push({ p: [s.x + (civ === 0 ? 1.6 : -1.6 - (civ % 3) * 0.5), 1.6, s.y - 1.2], s: [r, r * 1.4, r], c: game.civs[civ]?.color ?? "#fff" }); }
     return instanced(new THREE.ConeGeometry(0.5, 1, 4), new THREE.MeshBasicMaterial({ fog: false }), items, false);
   }, [game]);
+  const gateList = seen.filter(s => s.gate || (s.anomaly && s.explored));
   const gates = useMemo(() => instanced(new THREE.TorusGeometry(1.9, 0.12, 6, 20).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#b58cff" }), seen.filter(s => s.gate || (s.anomaly && s.explored)).map(s => ({ p: [s.x, 0.2, s.y], s: [1, 1, 1], c: s.gate ? "#b58cff" : "#7fe0ff" })), false), [key, game.systems.filter(s => s.gate).length]); // eslint-disable-line react-hooks/exhaustive-deps
   const gRoot = useRef<THREE.Group>(null);
   useFrame(() => {
@@ -197,8 +199,8 @@ export function GalaxyScene({ game, showLabels = true }: { game: GameState; show
   const rift = game.crisis.active && game.crisis.civ !== null ? game.systems[game.civs[game.crisis.civ].home] : null;
   return (
     <group ref={gRoot}>
-      <primitive object={stars} onClick={(e: ThreeEvent<MouseEvent>) => pick(e, false)} onDoubleClick={(e: ThreeEvent<MouseEvent>) => pick(e, true)} />
-      <primitive object={halos} /><primitive object={fleets} /><primitive object={gates} />
+      <primitive object={stars} onPointerMove={(e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); const s = e.instanceId !== undefined ? seen[e.instanceId] : null; useGame.getState().setTip(s ? starTip(game, s) : null); }} onPointerOut={() => useGame.getState().setTip(null)} onClick={(e: ThreeEvent<MouseEvent>) => pick(e, false)} onDoubleClick={(e: ThreeEvent<MouseEvent>) => pick(e, true)} />
+      <primitive object={halos} /><primitive object={fleets} /><primitive object={gates} onPointerMove={(e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); const s = e.instanceId !== undefined ? gateList[e.instanceId] : null; useGame.getState().setTip(s ? (s.gate ? gateTip(game, s) : anomalyTip(s)) : null); }} onPointerOut={() => useGame.getState().setTip(null)} />
       <lineSegments geometry={lines[0]}><lineBasicMaterial color="#6f93c9" transparent opacity={game.research.known.includes("hyperspace") ? 0.5 : 0.16} depthWrite={false} /></lineSegments>
       <lineSegments geometry={lines[1]}><lineBasicMaterial color="#c58af9" transparent opacity={0.9} /></lineSegments>
       <lineSegments geometry={lines[2]}><lineBasicMaterial color="#ff5a5a" transparent opacity={0.95} depthTest={false} /></lineSegments>

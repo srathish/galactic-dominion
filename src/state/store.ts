@@ -18,6 +18,7 @@ interface Store {
   scale: Scale; world: number; system: number; fade: number; altitude: number; altitudeGoal: number | null;
   /** The planet the system view zooms toward: the one clicked, or the one under the cursor when scrolling in. */
   focusBody: number | null; setFocusBody(id: number | null): void;
+  tip: Tip | null; setTip(t: Tip | null): void;
   /** The star the galaxy view zooms toward: the one clicked, or the one under the cursor when scrolling in. */
   focusSystem: number | null; setFocusSystem(id: number | null): void;
   selectedTile: number | null; hoverTile: number | null; selectedBody: number | null; selectedSystem: number | null; selectedShips: number[]; moveMode: boolean;
@@ -33,8 +34,12 @@ interface Store {
   startNew(seed: number, opts?: GameOptions): void; startScenario(kind: string): void; save(slot?: string, snapshot?: GameState): Promise<void>; load(slot?: string): Promise<boolean>;
 }
 let counter = 0, lastBlockedSay = 0;
+/** A tooltip: what something is and what it does. */
+export interface Tip { title: string; kind?: string; lines: string[] }
+
 export const useGame = create<Store>((set, get) => ({
-  game: newGame(2026), scale: "surface", world: 0, system: 0, fade: 0, altitude: ALTITUDE_JUMP.surface, altitudeGoal: null, focusBody: null, focusSystem: null,
+  game: newGame(2026), scale: "surface", world: 0, system: 0, fade: 0, altitude: ALTITUDE_JUMP.surface, altitudeGoal: null, focusBody: null, focusSystem: null, tip: null,
+  setTip: t => { const cur = get().tip; if (cur === t || (cur && t && cur.title === t.title && cur.lines.join() === t.lines.join())) return; set({ tip: t }); },
   setFocusSystem: id => { if (get().focusSystem !== id) set({ focusSystem: id }); },
   setFocusBody: id => { if (get().focusBody !== id) set({ focusBody: id }); },
   selectedTile: null, hoverTile: null, selectedBody: null, selectedSystem: null, selectedShips: [], moveMode: false,
