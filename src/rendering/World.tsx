@@ -6,6 +6,7 @@ import { hash2 } from "../engine/rng";
 import { TERRAIN } from "../data/terrain";
 import type { SurfaceView as GameState } from "../engine/types";
 import { disposeMesh, groundColor, groundPath, instanced, ribbon, type Field, type Inst } from "./field";
+import { coniferGeometry, groundDetail, lumpy, propDetail } from "./detail";
 
 /** Number that changes whenever a tile is built on, so ground colour and trees refresh. */
 export const developedKey = (g: GameState) => { let k = 0; for (const t of g.tiles) if (t.urban || t.district) k += 1 + (t.id % 7); return k; };
@@ -48,6 +49,8 @@ export function Terrain({ field, game, devKey, onPick, onFocus, onHover }: { fie
     col.needsUpdate = true;
   }, [geo, devKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { built.geo.dispose(); }, [built]);
+  const groundMat = useMemo(() => groundDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0 })), []);
+  useEffect(() => () => groundMat.dispose(), [groundMat]);
   const grid = useMemo(() => {
     const pts: number[] = [], seen = new Set<string>();
     for (let id = 0; id < n; id++) { if (game.tiles[id].terrain === "deepOcean") continue; for (let k = 0; k < 6; k++) { const a = field.cornerIndex[id * 6 + k], b = field.cornerIndex[id * 6 + ((k + 1) % 6)], key = a < b ? a + ":" + b : b + ":" + a; if (seen.has(key)) continue; seen.add(key); pts.push(field.cornerX[a], Math.max(0.01, field.cornerY[a]) + 0.05, field.cornerZ[a], field.cornerX[b], Math.max(0.01, field.cornerY[b]) + 0.05, field.cornerZ[b]); } }
@@ -61,7 +64,7 @@ export function Terrain({ field, game, devKey, onPick, onFocus, onHover }: { fie
         onClick={e => { e.stopPropagation(); if (e.delta > 5) return; const t = tileOf(e); if (t >= 0) onPick(t); }}
         onDoubleClick={e => { e.stopPropagation(); const t = tileOf(e); if (t >= 0) onFocus(t); }}
         onPointerMove={e => { const t = tileOf(e); onHover(t >= 0 ? t : null); }} onPointerOut={() => onHover(null)}>
-        <meshStandardMaterial vertexColors roughness={0.9} metalness={0} />
+        <primitive object={groundMat} attach="material" />
       </mesh>
       <lineSegments geometry={grid}><lineBasicMaterial color="#0c1a24" transparent opacity={0.09} depthWrite={false} /></lineSegments>
     </group>
@@ -169,24 +172,31 @@ export function Roads({ field, game }: { field: Field; game: GameState }) {
 /** Forests, lone trees, mountain peaks, countryside villages and farmland outside the player's districts. */
 export function Nature({ field, game, devKey }: { field: Field; game: GameState; devKey: number }) {
   const meshes = useMemo(() => {
-    const conifer: Inst[] = [], broad: Inst[] = [], trunk: Inst[] = [], peak: Inst[] = [], snow: Inst[] = [], house: Inst[] = [], roof: Inst[] = [], farm: Inst[] = [];
+    const conifer: Inst[] = [], broad: Inst[] = [], trunk: Inst[] = [], peak: Inst[] = [], snow: Inst[] = [], house: Inst[] = [], roof: Inst[] = [], farm: Inst[] = [], crag: Inst[] = [];
     const R = (id: number, k: number) => hash2(id, k, field.seed), alive = game.kind === "terran" || game.kind === "ocean" || game.kind === "ring", frosty = alive || game.kind === "ice" || game.kind === "desert";
     for (const t of game.tiles) {
       if (TERRAIN[t.terrain].water || t.urban || t.district) continue;
       const x0 = field.cx[t.id], z0 = field.cz[t.id];
       const scatter = (count: number, salt: number, fn: (x: number, y: number, z: number, i: number) => void) => { for (let i = 0; i < count; i++) { const a = R(t.id, salt + i * 3) * Math.PI * 2, r = Math.sqrt(R(t.id, salt + i * 3 + 1)) * 0.8, x = x0 + Math.cos(a) * r, z = z0 + Math.sin(a) * r; fn(x, field.heightAt(x, z), z, i); } };
       const tree = (x: number, y: number, z: number, i: number, salt: number) => {
-        const h = 0.26 + R(t.id, salt + i) * 0.22, cold = t.temperature < 0.45 || t.elevation > 0.5;
-        trunk.push({ p: [x, y + h * 0.18, z], s: [0.035, h * 0.4, 0.035], c: "#5b4632" });
-        if (cold) { const c = new THREE.Color("#2f5d3a").offsetHSL(0, 0, (R(t.id, salt + i + 50) - 0.5) * 0.08); conifer.push({ p: [x, y + h * 0.55, z], s: [h * 0.62, h * 0.8, h * 0.62], c }, { p: [x, y + h * 0.95, z], s: [h * 0.42, h * 0.6, h * 0.42], c }); }
-        else { const c = new THREE.Color(t.terrain === "jungle" ? "#2a8a3c" : "#4c9a3a").offsetHSL((R(t.id, salt + i + 60) - 0.5) * 0.04, 0, (R(t.id, salt + i + 50) - 0.5) * 0.1); broad.push({ p: [x, y + h * 0.75, z], s: [h * 0.85, h * 0.75, h * 0.85], c }); }
+        const h = 0.26 + R(t.id, salt + i) * 0.22;
+        const cold = t.temperature < 0.45 || t.elevation > 0.5 || (t.terrain === "forest" && R(t.id, salt + i + 70) < 0.45);
+        if (cold) { const c = new THREE.Color(["#264f29", "#2f5e2f", "#35683a", "#2a5530"][Math.floor(R(t.id, salt + i + 80) * 4)]).offsetHSL(0, 0, (R(t.id, salt + i + 50) - 0.5) * 0.08); conifer.push({ p: [x, y - 0.02, z], s: [h * 0.8, h * 1.45, h * 0.8], ry: R(t.id, salt + i + 90) * 6.28, c }); }
+        else {
+          trunk.push({ p: [x, y + h * 0.18, z], s: [0.035, h * 0.4, 0.035], c: "#5b4632" });
+          const autumn = t.terrain !== "jungle" && t.temperature < 0.75 && R(t.id, salt + i + 95) < 0.2;
+          const c = autumn ? new THREE.Color(["#c9a43a", "#d1b246", "#b8862c"][Math.floor(R(t.id, salt + i + 96) * 3)]) : new THREE.Color(t.terrain === "jungle" ? "#2a8a3c" : "#4c9a3a").offsetHSL((R(t.id, salt + i + 60) - 0.5) * 0.04, 0, (R(t.id, salt + i + 50) - 0.5) * 0.1);
+          broad.push({ p: [x, y + h * 0.75, z], s: [h * 0.9, h * 0.8, h * 0.9], ry: R(t.id, salt + i + 91) * 6.28, c });
+        }
       };
-      if (t.terrain === "forest" || t.terrain === "jungle") scatter(t.terrain === "jungle" ? 18 : 15, 100, (x, y, z, i) => tree(x, y, z, i, 200));
+      if (t.terrain === "forest" || t.terrain === "jungle") scatter(t.terrain === "jungle" ? 24 : 22, 100, (x, y, z, i) => tree(x, y, z, i, 200));
       else if (t.terrain === "grassland" || t.terrain === "plains" || (t.terrain === "hills" && alive)) scatter(R(t.id, 9) < 0.5 ? 2 : 0, 300, (x, y, z, i) => tree(x, y, z, i, 400));
+      if (t.terrain === "hills") scatter(3, 700, (x, y, z, i) => { const r = 0.1 + R(t.id, 710 + i) * 0.14; crag.push({ p: [x, y + r * 0.2, z], s: [r * 2, r * (1.4 + R(t.id, 720 + i)), r * 2], ry: R(t.id, 730 + i) * 6.28, c: new THREE.Color(R(t.id, 740 + i) < 0.5 ? "#8c877b" : "#9d8f70").offsetHSL(0, 0, (R(t.id, 750 + i) - 0.5) * 0.1) }); });
+      if (t.terrain === "mountains") scatter(4, 560, (x, y, z, i) => { const r = 0.12 + R(t.id, 570 + i) * 0.12; crag.push({ p: [x, y + r * 0.1, z], s: [r * 2, r * 1.5, r * 2], ry: R(t.id, 580 + i) * 6.28, c: new THREE.Color("#857e70").offsetHSL(0, 0, (R(t.id, 590 + i) - 0.5) * 0.12) }); });
       if (t.terrain === "mountains") scatter(3, 500, (x, y, z, i) => {
         const h = 0.9 + R(t.id, 520 + i) * 1.1, w = 0.75 + R(t.id, 530 + i) * 0.45, ry = R(t.id, 540 + i) * 6.28;
         peak.push({ p: [x, y + h / 2 - 0.15, z], s: [w, h, w], ry, c: new THREE.Color("#7b7268").offsetHSL(0, 0, (R(t.id, 550 + i) - 0.5) * 0.1) });
-        if (frosty && (h > 1.25 || t.temperature < 0.4)) snow.push({ p: [x, y + h * 0.78 - 0.15, z], s: [w * 0.46, h * 0.46, w * 0.46], ry, c: "#f5f8fc" });
+        if (frosty && (h > 1.25 || t.temperature < 0.4)) snow.push({ p: [x, y + h * 0.75 - 0.15, z], s: [w * 0.5, h * 0.5, w * 0.5], ry, c: "#f5f8fc" });
       });
       // the rest of Earth is inhabited too: villages and farmland on good land outside the cities
       if (TERRAIN[t.terrain].buildable && t.terrain !== "forest" && t.terrain !== "jungle" && t.habitability > 0.5) {
@@ -196,9 +206,10 @@ export function Nature({ field, game, devKey }: { field: Field; game: GameState;
     }
     const std = (o: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ roughness: 0.9, ...o });
     return [
-      instanced(new THREE.ConeGeometry(0.5, 1, 7), std(), conifer), instanced(new THREE.IcosahedronGeometry(0.5, 1), std({ flatShading: true }), broad), instanced(new THREE.CylinderGeometry(0.5, 0.6, 1, 5), std(), trunk, false),
-      instanced(new THREE.ConeGeometry(0.5, 1, 6, 3), std({ flatShading: true }), peak), instanced(new THREE.ConeGeometry(0.5, 1, 6), std({ flatShading: true, roughness: 0.6 }), snow),
-      instanced(new THREE.BoxGeometry(1, 1, 1), std(), house), instanced(new THREE.ConeGeometry(0.7, 1, 4), std(), roof), instanced(new THREE.BoxGeometry(1, 1, 1), std(), farm, false)
+      instanced(coniferGeometry(), propDetail(std({ flatShading: true }), "foliage"), conifer), instanced(lumpy(new THREE.IcosahedronGeometry(0.5, 2), 4, 0.35), propDetail(std(), "foliage"), broad), instanced(new THREE.CylinderGeometry(0.5, 0.6, 1, 5), std(), trunk, false),
+      instanced(lumpy(new THREE.ConeGeometry(0.5, 1, 9, 5).toNonIndexed(), 9, 0.5, true), propDetail(std({ flatShading: true }), "rock"), peak), instanced(lumpy(new THREE.ConeGeometry(0.5, 1, 9, 2).toNonIndexed(), 9, 0.4, true), std({ flatShading: true, roughness: 0.6 }), snow),
+      instanced(new THREE.BoxGeometry(1, 1, 1, 1, 3, 1), propDetail(std(), "building"), house), instanced(new THREE.ConeGeometry(0.7, 1, 4), std(), roof), instanced(new THREE.BoxGeometry(1, 1, 1), std(), farm, false),
+      instanced(lumpy(new THREE.IcosahedronGeometry(0.5, 1), 21, 0.7), propDetail(std({ flatShading: true }), "rock"), crag)
     ];
   }, [field, devKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => meshes.forEach(m => disposeMesh(m)), [meshes]);

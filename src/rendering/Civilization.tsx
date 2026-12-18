@@ -1,5 +1,6 @@
 import { densityLevel } from "../engine/economy/economy";
 import * as THREE from "three";
+import { propDetail } from "./detail";
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { hexDistance, neighbors } from "../engine/hex";
@@ -228,7 +229,7 @@ export function Settlements({ field, game }: { field: Field; game: GameState }) 
     const std = (o: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ roughness: 0.8, ...o });
     const meshes = [instanced(new THREE.CylinderGeometry(0.5, 0.5, 1, 6).rotateY(Math.PI / 6), std({ roughness: 0.96, polygonOffset: true, polygonOffsetFactor: -1 }), ground, false),
       instanced(new THREE.BoxGeometry(1, 1, 1), std({ roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -3 }), streets, false),
-      instanced(new THREE.BoxGeometry(1, 1, 1), std(), P.box), instanced(new THREE.CylinderGeometry(0.5, 0.5, 1, 14), std(), P.cyl), instanced(new THREE.ConeGeometry(0.7, 1, 4), std(), P.cone4), instanced(new THREE.ConeGeometry(0.5, 1, 14), std(), P.cone12),
+      instanced(new THREE.BoxGeometry(1, 1, 1, 1, 3, 1), propDetail(std(), "building"), P.box), instanced(new THREE.CylinderGeometry(0.5, 0.5, 1, 14), std(), P.cyl), instanced(new THREE.ConeGeometry(0.7, 1, 4), std(), P.cone4), instanced(new THREE.ConeGeometry(0.5, 1, 14), std(), P.cone12),
       instanced(new THREE.SphereGeometry(0.5, 16, 10), std({ roughness: 0.6 }), P.sphere), instanced(new THREE.CylinderGeometry(0.32, 0.5, 1, 14), std(), P.taper), instanced(new THREE.BoxGeometry(1, 1, 1), windowMaterial(), P.tower)];
     const puffs: Inst[] = []; smoke.forEach(() => { for (let i = 0; i < 6; i++) puffs.push({ p: [0, -5, 0], s: [0.1, 0.1, 0.1], c: "#e9edf0" }); });
     const smokeMesh = instanced(new THREE.IcosahedronGeometry(0.5, 1), new THREE.MeshStandardMaterial({ color: "#eef1f3", transparent: true, opacity: 0.55, depthWrite: false, roughness: 1 }), puffs, false, false);
