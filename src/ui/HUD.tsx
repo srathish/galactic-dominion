@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { ShipsDrawer } from "./ShipsDrawer";
+import { tileTip } from "../rendering/tips";
 import { idleColonyShips } from "./ColonyFleet";
 import { useGame, type Layer, type Panel } from "../state/store";
 import { DENSITY, builtDensity, densityLevel, computeEconomy, adjacencyBonus, districtCost, districtAllowed, ecoOf, empireMods, kardashev, shipCost, upgradeCost, worldHabit } from "../engine/economy/economy";
@@ -283,7 +284,7 @@ export function HUD() {
   useEffect(() => { document.documentElement.classList.toggle("large", large); }, [large]);
   return (
     <div className="hud">
-      <div className="fade" key={"f" + fade} /><Labels game={game} />
+      <div className="fade" key={"f" + fade} /><Labels game={game} /><HoverTip />
       <TopBar game={game} /><SideMenu game={game} /><ScaleBar game={game} />
       {scale === "surface" ? <SurfacePanel game={game} /> : <SpacePanel game={game} />}
       <TurnDock game={game} /><Panels game={game} /><ShipsDrawer game={game} /><EventModal game={game} /><VictoryModal game={game} />
@@ -294,3 +295,17 @@ export function HUD() {
   );
 }
 export { Modal, MARKET_RATE };
+
+/** Follows the pointer: what the hovered planet, structure, gate or tile is and what it does. */
+function HoverTip() {
+  const tip3d = useGame(s => s.tip), hover = useGame(s => s.hoverTile), scale = useGame(s => s.scale), game = useGame(s => s.game), worldId = useGame(s => s.world), panel = useGame(s => s.panel);
+  const ref = useRef<HTMLDivElement>(null), at = useRef({ x: 0, y: 0 });
+  useEffect(() => {
+    const move = (e: PointerEvent) => { at.current = { x: e.clientX, y: e.clientY }; const el = ref.current; if (!el) return; const w = el.offsetWidth, h = el.offsetHeight; el.style.left = Math.min(innerWidth - w - 8, e.clientX + 16) + "px"; el.style.top = Math.min(innerHeight - h - 8, e.clientY + 18) + "px"; };
+    addEventListener("pointermove", move); return () => removeEventListener("pointermove", move);
+  }, []);
+  const tip = panel ? null : tip3d ?? (scale === "surface" && hover !== null && game.worlds[worldId] ? tileTip(game.worlds[worldId], hover) : null);
+  useEffect(() => { const el = ref.current; if (!el) return; const w = el.offsetWidth, h = el.offsetHeight; el.style.left = Math.min(innerWidth - w - 8, at.current.x + 16) + "px"; el.style.top = Math.min(innerHeight - h - 8, at.current.y + 18) + "px"; }, [tip]);
+  if (!tip) return null;
+  return <div className="hovertip" ref={ref} role="tooltip">{tip.kind && <small>{tip.kind}</small>}<b>{tip.title}</b>{tip.lines.map((l, i) => <p key={i}>{l}</p>)}</div>;
+}

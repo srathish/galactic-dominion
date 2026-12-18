@@ -5,7 +5,7 @@ import { fromSave, isRecoverySave, toSave } from "../engine/persistence/save";
 import type { Command, DistrictId, GameState } from "../engine/types";
 import { idbGet, idbSet } from "./db";
 import { explorationReach, updateSensors } from "../engine/space/space";
-import { ALTITUDE_JUMP, scaleForAltitude, zoomCeiling } from "../rendering/zoom";
+import { ALTITUDE_JUMP, GALAXY_SWITCH, SURFACE_SWITCH, scaleForAltitude, zoomCeiling } from "../rendering/zoom";
 import { makeScenario } from "../engine/simulation/scenario";
 import { sfx } from "./audio";
 
@@ -16,6 +16,11 @@ export interface Focus { kind: "tile" | "point"; tile: number; x: number; z: num
 interface Store {
   game: GameState;
   scale: Scale; world: number; system: number; fade: number; altitude: number; altitudeGoal: number | null;
+  /** The planet the system view zooms toward: the one clicked, or the one under the cursor when scrolling in. */
+  focusBody: number | null; setFocusBody(id: number | null): void;
+  tip: Tip | null; setTip(t: Tip | null): void;
+  /** The star the galaxy view zooms toward: the one clicked, or the one under the cursor when scrolling in. */
+  focusSystem: number | null; setFocusSystem(id: number | null): void;
   selectedTile: number | null; hoverTile: number | null; selectedBody: number | null; selectedSystem: number | null; selectedShips: number[]; moveMode: boolean;
   panel: Panel; placing: DistrictId | null; layer: Layer; focus: Focus | null; cityTab: "districts" | "ships" | "governor";
   toast: { text: string; n: number } | null; lowQuality: boolean; largeText: boolean; savedAt: string | null; seenVictories: number; launchFx: number; recoverySave: boolean;
@@ -28,9 +33,15 @@ interface Store {
   setLowQuality(v: boolean): void; setLargeText(v: boolean): void; ackVictories(): void;
   startNew(seed: number, opts?: GameOptions): void; startScenario(kind: string): void; save(slot?: string, snapshot?: GameState): Promise<void>; load(slot?: string): Promise<boolean>;
 }
-let counter = 0;
+let counter = 0, lastBlockedSay = 0;
+/** A tooltip: what something is and what it does. */
+export interface Tip { title: string; kind?: string; lines: string[] }
+
 export const useGame = create<Store>((set, get) => ({
-  game: newGame(2026), scale: "surface", world: 0, system: 0, fade: 0, altitude: ALTITUDE_JUMP.surface, altitudeGoal: null,
+  game: newGame(2026), scale: "surface", world: 0, system: 0, fade: 0, altitude: ALTITUDE_JUMP.surface, altitudeGoal: null, focusBody: null, focusSystem: null, tip: null,
+  setTip: t => { const cur = get().tip; if (cur === t || (cur && t && cur.title === t.title && cur.lines.join() === t.lines.join())) return; set({ tip: t }); },
+  setFocusSystem: id => { if (get().focusSystem !== id) set({ focusSystem: id }); },
+  setFocusBody: id => { if (get().focusBody !== id) set({ focusBody: id }); },
   selectedTile: null, hoverTile: null, selectedBody: null, selectedSystem: null, selectedShips: [], moveMode: false,
   panel: null, placing: null, layer: "none", focus: null, cityTab: "districts", toast: null, lowQuality: false, largeText: false, savedAt: null, seenVictories: 0, launchFx: 0, recoverySave: false,
   dispatch(c) {
@@ -47,20 +58,47 @@ export const useGame = create<Store>((set, get) => ({
   goTo(scale, id) {
     const st = get(), g = st.game; let world = st.world, system = st.system;
     if (scale === "surface") { world = id ?? world; if (!g.worlds[world] || g.worlds[world].owner !== 0) { st.say("You have no settlement there to visit."); return; } system = g.bodies[g.worlds[world].body].system; }
-    else if (scale === "system") { system = id ?? system; if (!g.systems[system].explored) { st.say("Send a ship there first to chart that system."); return; } }
+    else if (scale === "system") { system = id ?? system; if (!g.systems[system].explored) { st.say("Send a ship there first to chart that system."); return; } set({ focusSystem: system, focusBody: system === st.system ? st.focusBody : null }); }
     const cap = zoomCeiling(explorationReach(g));
     const altitudeGoal = scale === "galaxy" ? Math.min(ALTITUDE_JUMP.galaxy, cap) : ALTITUDE_JUMP[scale];
-    sfx("whoosh"); set({ scale, world, system, altitudeGoal, fade: ++counter, selectedTile: null, hoverTile: null, placing: null, moveMode: false, selectedBody: scale === "system" ? st.selectedBody : null, selectedSystem: scale === "galaxy" ? system : st.selectedSystem });
+    sfx("whoosh"); set({ scale, world, system, altitudeGoal, fade: ++counter, ...(scale === "surface" ? { focusBody: g.worlds[world].body } : {}), selectedTile: null, hoverTile: null, placing: null, moveMode: false, selectedBody: scale === "system" ? st.selectedBody : null, selectedSystem: scale === "galaxy" ? system : st.selectedSystem });
     if (scale === "surface") { const cap = g.worlds[world].settlements[0]; if (cap) get().focusTile(cap.tile, false); }
   },
   select: tile => set({ selectedTile: tile }),
   setHover: tile => { if (get().hoverTile !== tile) set({ hoverTile: tile }); },
-  selectBody: id => set({ selectedBody: id }), selectSystem: id => set({ selectedSystem: id }), selectShips: ids => set({ selectedShips: ids, moveMode: false }), setMoveMode: v => set({ moveMode: v }),
+  selectBody: id => set(id !== null && get().altitude >= SURFACE_SWITCH ? { selectedBody: id, focusBody: id } : { selectedBody: id }), selectSystem: id => set(id !== null && get().altitude >= GALAXY_SWITCH ? { selectedSystem: id, focusSystem: id } : { selectedSystem: id }), selectShips: ids => set({ selectedShips: ids, moveMode: false }), setMoveMode: v => set({ moveMode: v }),
   setPanel: p => { sfx("click"); set({ panel: get().panel === p ? null : p }); },
   setAltitude(n, keepGoal = false) {
-    const cap = zoomCeiling(explorationReach(get().game));
-    const altitude = Math.max(0, Math.min(cap, n));
-    set({ altitude, scale: scaleForAltitude(altitude), altitudeGoal: keepGoal ? get().altitudeGoal : null });
+    const st = get(), g = st.game, cap = zoomCeiling(explorationReach(g)), prev = st.altitude;
+    let altitude = Math.max(0, Math.min(cap, n));
+    const patch: Partial<Store> = {};
+    if (prev >= SURFACE_SWITCH && altitude < SURFACE_SWITCH) {
+      // Dropping to a surface: use the planet being looked at, if it has a map of ours.
+      const fb0 = st.focusBody !== null && g.bodies[st.focusBody]?.system === st.system ? st.focusBody : null;
+      const fb = fb0 ?? (g.bodies[g.worlds[st.world]?.body]?.system === st.system ? g.worlds[st.world].body : null), b = fb !== null ? g.bodies[fb] : null, w = b && b.world !== null ? g.worlds[b.world] : null;
+      if (!w || w.owner !== 0) {
+        altitude = SURFACE_SWITCH;
+        const now = Date.now(); if (now - lastBlockedSay > 2500) { lastBlockedSay = now; st.say(!b ? "Point at one of your planets and scroll in to land on it." : w ? `${b.name} isn't yours, so there is no surface map to open.` : `${b.name} has no surface map. Settle it with a colony ship first.`); }
+        set({ altitude, scale: scaleForAltitude(altitude), altitudeGoal: null }); return;
+      }
+      patch.world = w.id; patch.system = b!.system; patch.fade = ++counter; patch.selectedTile = null; patch.placing = null;
+    } else if (prev < SURFACE_SWITCH && altitude >= SURFACE_SWITCH) {
+      patch.fade = ++counter; patch.focusBody = g.worlds[st.world]?.body ?? null;
+    }
+    if (prev >= GALAXY_SWITCH && altitude < GALAXY_SWITCH) {
+      // Dropping into a star system: the star being looked at, if it has been charted.
+      const target = st.focusSystem ?? st.system, s = g.systems[target];
+      if (!s || !s.explored) {
+        altitude = GALAXY_SWITCH;
+        const now = Date.now(); if (now - lastBlockedSay > 2500) { lastBlockedSay = now; st.say(s ? `${s.name} hasn't been charted. Send a probe there first.` : "Point at a star and scroll in."); }
+        set({ altitude, scale: scaleForAltitude(altitude), altitudeGoal: null }); return;
+      }
+      patch.fade = ++counter;
+      if (target !== st.system) { patch.system = target; patch.focusBody = null; patch.selectedBody = null; }
+    } else if (prev < GALAXY_SWITCH && altitude >= GALAXY_SWITCH) {
+      patch.fade = ++counter; patch.focusSystem = st.system;
+    }
+    set({ ...patch, altitude, scale: scaleForAltitude(altitude), altitudeGoal: keepGoal ? st.altitudeGoal : null });
   },
   setPlacing: d => set({ placing: d }), setLayer: l => set({ layer: l }),
   focusTile: (tile, zoom = false) => set({ focus: { kind: "tile", tile, x: 0, z: 0, zoom, n: ++counter } }),

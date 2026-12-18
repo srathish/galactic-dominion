@@ -1,0 +1,77 @@
+// What a thing is and what it does, shown when the pointer rests on it.
+import type { ThreeEvent } from "@react-three/fiber";
+import { useGame, type Tip } from "../state/store";
+import { BODY, MEGAS, STAR } from "../data/space";
+import { DISTRICTS } from "../data/districts";
+import { TERRAIN } from "../data/terrain";
+import type { Body, GameState, StarSystem, World } from "../engine/types";
+
+/** Pointer handlers for a 3D object: show its tooltip while hovered. */
+export function hoverTip(make: () => Tip | null) {
+  return {
+    onPointerOver: (e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); useGame.getState().setTip(make()); },
+    onPointerOut: () => useGame.getState().setTip(null),
+  };
+}
+
+const people = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} billion` : `${Math.round(m)} million`) + " people";
+const owner = (g: GameState, civ: number | null) => civ === null ? "Unclaimed" : civ === 0 ? "Yours" : g.civs[civ]?.name ?? "Another civilization";
+const yieldText = (y: Record<string, number | undefined>) => Object.entries(y).filter(([, v]) => v).map(([k, v]) => `${v! > 0 ? "+" : ""}${v} ${k}`).join(", ");
+
+export function megaTip(g: GameState, sys: StarSystem, id: string): Tip {
+  const def = MEGAS[id], m = sys.megas.find(x => x.id === id);
+  if (!def) return { title: id, lines: [] };
+  const stage = m ? m.stage : 0, done = stage >= def.stages;
+  return { title: def.name, kind: "Megastructure", lines: [def.note, done ? "Complete." : `Stage ${stage} of ${def.stages}${m && !done ? ", under construction" : ""}.`, def.site === "planet" ? "Built around a planet." : def.site === "star" ? "Built around the star." : "Built in open space."] };
+}
+
+export function gateTip(g: GameState, sys: StarSystem): Tip {
+  if (sys.megas.some(x => x.id === "genesisGate")) return megaTip(g, sys, "genesisGate");
+  if (sys.megas.some(x => x.id === "nexus")) return megaTip(g, sys, "nexus");
+  return { title: "Jump gate", kind: "Gate", lines: ["Ships jump between any two gates in one turn, once you know Artificial wormholes.", sys.owner === 0 ? "This gate is in your space." : `Held by: ${owner(g, sys.owner)}.`] };
+}
+
+export function bodyTip(g: GameState, b: Body): Tip {
+  const def = BODY[b.type], w: World | null = b.world !== null ? g.worlds[b.world] : null;
+  const lines = [def.note, `Owner: ${owner(g, b.owner)}.`];
+  if (w && w.settlements.length) lines.push(`${w.settlements.length} ${w.settlements.length === 1 ? "city" : "cities"}, ${people(w.settlements.reduce((n, s) => n + s.population, 0))}.`);
+  if (b.outpost) lines.push("Has an outpost: adds this world's resources to your empire.");
+  if (!b.surveyed) lines.push("Not surveyed yet. Send a probe.");
+  if (w && w.owner === 0) lines.push("Double-click, or scroll in on it, to open its surface.");
+  else if (def.colonize !== null && b.owner === null) lines.push("Can be settled with a colony ship" + (def.colonize ? " once you have the research." : "."));
+  return { title: b.name, kind: def.name, lines };
+}
+
+export function naturalRingTip(b: Body): Tip {
+  return { title: `${b.name}'s rings`, kind: "Natural feature", lines: ["Bands of ice and rock circling the planet.", "Scenery: it has no effect on play."] };
+}
+
+export function starTip(g: GameState, sys: StarSystem): Tip {
+  const lines = [`Owner: ${owner(g, sys.owner)}.`, sys.explored ? `${sys.bodies.length} worlds charted.` : "Not charted yet. Send a probe."];
+  if (sys.megas.length) lines.push("Megastructures: " + sys.megas.map(m => MEGAS[m.id]?.name ?? m.id).join(", ") + ".");
+  if (sys.gate) lines.push("Has a jump gate.");
+  if (sys.wormhole !== null && sys.wormholeKnown) lines.push(`A wormhole links it to ${g.systems[sys.wormhole].name}.`);
+  return { title: sys.name, kind: STAR[sys.star].name, lines };
+}
+
+export function defenseTip(g: GameState, sys: StarSystem): Tip {
+  return { title: "Defence platforms", kind: "Defences", lines: ["Armed stations that fire on enemy fleets in this system and slow sieges.", `Held by: ${owner(g, sys.owner)}.`] };
+}
+
+export function anomalyTip(sys: StarSystem): Tip {
+  return { title: "Anomaly", kind: sys.name, lines: ["Something unusual was found here. Open the system to see what it is."] };
+}
+
+/** Surface tile: what is built there, or what the land is. */
+export function tileTip(w: World, id: number): Tip | null {
+  const t = w.tiles[id]; if (!t) return null;
+  const terr = TERRAIN[t.terrain], city = w.settlements.find(s => s.tile === id), owned = t.owner !== null && t.owner >= 0 ? w.settlements[t.owner] : null;
+  if (city) return { title: city.name, kind: city.capital ? "Capital city" : "City", lines: [`${people(city.population)}.`, "Click to manage what it builds."] };
+  if (t.district) { const d = DISTRICTS[t.district]; return { title: d.name, kind: owned ? `Part of ${owned.name}` : "District", lines: [d.blurb, ...(yieldText(d.yields as Record<string, number>) ? ["Produces " + yieldText(d.yields as Record<string, number>) + " each turn."] : [])] }; }
+  const lines = [yieldText(terr.yields as Record<string, number>) ? "Land yields " + yieldText(terr.yields as Record<string, number>) + "." : "Yields nothing on its own."];
+  if (t.urban) lines.unshift("Suburbs: housing that has spread out from the city.");
+  if (t.resource && !t.resourceHidden) lines.push(`Resource: ${t.resource}.`);
+  if (t.river) lines.push("River: fresh water.");
+  if (owned) lines.push(`Inside ${owned.name}'s borders.`);
+  return { title: terr.name, kind: "Terrain", lines };
+}
