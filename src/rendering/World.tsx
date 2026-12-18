@@ -5,7 +5,7 @@ import { neighbors, worldToTile } from "../engine/hex";
 import { hash2 } from "../engine/rng";
 import { TERRAIN } from "../data/terrain";
 import type { SurfaceView as GameState } from "../engine/types";
-import { groundColor, groundPath, instanced, ribbon, type Field, type Inst } from "./field";
+import { disposeMesh, groundColor, groundPath, instanced, ribbon, type Field, type Inst } from "./field";
 
 /** Number that changes whenever a tile is built on, so ground colour and trees refresh. */
 export const developedKey = (g: GameState) => { let k = 0; for (const t of g.tiles) if (t.urban || t.district) k += 1 + (t.id % 7); return k; };
@@ -124,6 +124,7 @@ export function Rivers({ field, game }: { field: Field; game: GameState }) {
   const mat = useMemo(() => new THREE.ShaderMaterial({ vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`, fragmentShader: RIVER_FRAG, transparent: true, depthWrite: false, uniforms: { uTime: { value: 0 } }, polygonOffset: true, polygonOffsetFactor: -4 }), []);
   const geos = useMemo(() => game.rivers.map(r => ribbon(groundPath(field, r, 0.03, 10), t => 0.08 + Math.pow(t, 0.45) * 0.78)), [field]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { geos.forEach(g => g.dispose()); }, [geos]);
+  useEffect(() => () => { mat.dispose(); }, [mat]);
   useFrame((_, dt) => { mat.uniforms.uTime.value += dt; });
   return <group>{geos.map((g, i) => <mesh key={i} geometry={g} material={mat} renderOrder={1} />)}</group>;
 }
@@ -141,6 +142,7 @@ export function Roads({ field, game }: { field: Field; game: GameState }) {
   }, [paths]);
   const m = useMemo(() => new THREE.Matrix4(), []), q = useMemo(() => new THREE.Quaternion(), []), up = useMemo(() => new THREE.Vector3(0, 1, 0), []), s = useMemo(() => new THREE.Vector3(0.05, 0.03, 0.09), []), pos = useMemo(() => new THREE.Vector3(), []);
   const time = useRef(0);
+  useEffect(() => () => disposeMesh(cars.mesh), [cars]);
   useFrame((_, dt) => {
     time.current += dt;
     cars.meta.forEach((c, i) => {
@@ -199,7 +201,7 @@ export function Nature({ field, game, devKey }: { field: Field; game: GameState;
       instanced(new THREE.BoxGeometry(1, 1, 1), std(), house), instanced(new THREE.ConeGeometry(0.7, 1, 4), std(), roof), instanced(new THREE.BoxGeometry(1, 1, 1), std(), farm, false)
     ];
   }, [field, devKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => meshes.forEach(m => { m.geometry.dispose(); (m.material as THREE.Material).dispose(); }), [meshes]);
+  useEffect(() => () => meshes.forEach(m => disposeMesh(m)), [meshes]);
   return <group>{meshes.map((m, i) => <primitive key={i} object={m} />)}</group>;
 }
 
@@ -211,6 +213,7 @@ export function Clouds({ field }: { field: Field }) {
       for (let i = 0; i < n; i++) { const s = 1.6 + hash2(c, 10 + i, field.seed) * 2.2; items.push({ p: [x + (hash2(c, 20 + i, field.seed) - 0.5) * 5, y + (hash2(c, 30 + i, field.seed) - 0.5) * 0.6, z + (hash2(c, 40 + i, field.seed) - 0.5) * 3], s: [s * 1.25, s * 0.72, s], c: "#ffffff" }); } }
     const m = instanced(new THREE.IcosahedronGeometry(0.5, 2), new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1, transparent: true, opacity: 0.7, depthWrite: false }), items); m.receiveShadow = false; m.renderOrder = 5; return m;
   }, [field]);
+  useEffect(() => () => disposeMesh(mesh), [mesh]);
   useFrame((_, dt) => { if (!group.current) return; group.current.position.x += dt * 0.35; if (group.current.position.x > field.halfW * 0.6) group.current.position.x = -field.halfW * 0.6; });
   return <group ref={group}><primitive object={mesh} /></group>;
 }

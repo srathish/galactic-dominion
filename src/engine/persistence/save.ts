@@ -11,3 +11,8 @@ export function fromSave(raw: unknown): GameState | null {
   s.state.globalPopulation = millions / 1000;
   return s.state;
 }
+/** An autosave can recover a game only when that game is not already lost. */
+export function isRecoverySave(raw: unknown): boolean {
+  const g = fromSave(raw);
+  return !!g && !g.defeated;
+}

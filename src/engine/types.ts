@@ -23,7 +23,7 @@ export interface Tile {
   district: DistrictId | null;
   urban: boolean; landmass: number;
 }
-export interface QueueItem { kind: "district" | "ship" | "settler" | "upgrade"; district?: DistrictId; tile?: number; design?: string; label: string; progress: number; cost: number; }
+export interface QueueItem { kind: "district" | "ship" | "settler" | "upgrade"; district?: DistrictId; tile?: number; design?: string; label: string; progress: number; cost: number; /** Minerals charged when this was queued. Cancel refunds this figure, which already includes a space-elevator discount. */ minerals?: number; }
 export interface Settlement {
   id: number; name: string; tile: number; capital: boolean;
   population: number; baseHousing: number; border: number; queue: QueueItem[];

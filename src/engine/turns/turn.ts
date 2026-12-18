@@ -29,7 +29,7 @@ export function enqueueUpgrade(g: GameState, w: World, s: Settlement): string | 
   const cost = upgradeCost(level, empireMods(g), SPEED_COST[g.speed]);
   if (g.stock.minerals < cost.minerals) return `Densifying needs ${cost.minerals} minerals and you have ${Math.floor(g.stock.minerals)}.`;
   g.stock.minerals -= cost.minerals;
-  s.queue.push({ kind: "upgrade", label: `Densify to ${DENSITY[Math.min(DENSITY.length - 1, level)].name}`, progress: 0, cost: cost.production });
+  s.queue.push({ kind: "upgrade", label: `Densify to ${DENSITY[Math.min(DENSITY.length - 1, level)].name}`, progress: 0, cost: cost.production, minerals: cost.minerals });
   return null;
 }
 
@@ -81,7 +81,7 @@ export function processTurn(g: GameState): void {
       if (item) { item.progress += e.production; if (item.progress >= item.cost) completeQueueItem(g, w, s); }
       else if (s.governor.mode === "auto") { const pick = governorPick(g, w, s, eco, minerals);
         if (pick?.kind === "upgrade") { const before = g.stock.minerals; if (enqueueUpgrade(g, w, s) === null) { minerals -= before - g.stock.minerals; note(g, `Governor of ${s.name} started densifying the city.`); } }
-        else if (pick?.kind === "district") { const c = districtCost(pick.district, mods, SPEED_COST[g.speed]); minerals -= c.minerals; g.stock.minerals -= c.minerals; s.queue.push({ kind: "district", district: pick.district, tile: pick.tile, label: DISTRICTS[pick.district].name, progress: 0, cost: c.production }); note(g, `Governor of ${s.name} started a ${DISTRICTS[pick.district].name.toLowerCase()}.`); } }
+        else if (pick?.kind === "district") { const c = districtCost(pick.district, mods, SPEED_COST[g.speed]); minerals -= c.minerals; g.stock.minerals -= c.minerals; s.queue.push({ kind: "district", district: pick.district, tile: pick.tile, label: DISTRICTS[pick.district].name, progress: 0, cost: c.production, minerals: c.minerals }); note(g, `Governor of ${s.name} started a ${DISTRICTS[pick.district].name.toLowerCase()}.`); } }
       const room = 1 - s.population / e.housing, before = s.population;
       if (e.fed > 0 && room > 0) s.population += s.population * 0.04 * e.fed * Math.min(1, room * 4) * mods.growth * (0.5 + 0.5 * habit) + (w.id === 0 ? 0 : 0.03 * e.fed);
       else if (e.fed < 0) s.population = Math.max(0.2, s.population + s.population * 0.012 * e.fed);
