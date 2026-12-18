@@ -1,0 +1,12 @@
+import puppeteer from "puppeteer-core";
+const url = "http://localhost:4173/";
+const browser = await puppeteer.launch({ executablePath: "/usr/bin/google-chrome", headless: true, args: ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+const page = await browser.newPage(); await page.setViewport({ width: 1440, height: 900 });
+const errors = []; page.on("pageerror", e => errors.push(e.message));
+await page.setRequestInterception(true); page.on("request", r => (r.url().startsWith(url) ? r.continue() : r.abort()));
+await page.goto(url, { waitUntil: "load" }); const wait = ms => new Promise(r => setTimeout(r, ms)); await wait(4000);
+await page.evaluate(() => window.__dominion.store.getState().startScenario("war")); await wait(5000);
+const out = { threat: await page.evaluate(() => document.querySelector(".pend.danger")?.textContent ?? null) };
+await page.evaluate(() => document.querySelector(".pend.danger")?.click()); await wait(3500);
+out.selected = await page.evaluate(() => { const s = window.__dominion.store.getState(); return s.game.systems[s.selectedSystem]?.name; });
+await page.screenshot({ path: "shots/14-threat.jpg", type: "jpeg", quality: 82 }); out.errors = errors; console.log(JSON.stringify(out)); await browser.close();
