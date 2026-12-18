@@ -220,14 +220,14 @@ describe("housing, governors and rule fixes", () => {
     expect(COUNCIL_INTERVAL).toBe(25);
     expect(g.council.nextVote).toBe(g.turn + 25);
   });
-  it("withholds a diplomatic victory until turn 200 even when the vote is won", () => {
+  it("withholds a diplomatic victory until turn 300 even when the vote is won", () => {
     const g = newGame(3), voter = g.civs.find(c => !c.human && !c.dormant && c.alive)!;
     voter.contact = true; voter.status = "alliance"; voter.trust = 90;
     g.council.formed = true; g.turn = 80; g.council.nextVote = 80;
     councilTurn(g);
     expect(g.council.leader).not.toBe(0);
-    expect(g.notes[0].text).toMatch(/will not elect you before turn 200/);
-    expect(g.notes[0].text).not.toMatch(/60% is needed/);
+    expect(g.notes[0].text).toMatch(/will not elect you before turn 300/);
+    expect(g.notes[0].text).not.toMatch(/two-thirds is needed/);
     checkVictories(g, computeEconomy(g));
     expect(g.victories).not.toContain("diplomatic");
     g.turn = DIPLOMATIC_MIN_TURN; g.council.nextVote = g.turn;
@@ -235,14 +235,14 @@ describe("housing, governors and rule fixes", () => {
     expect(g.council.leader).toBe(0);
     checkVictories(g, computeEconomy(g));
     expect(g.victories).toContain("diplomatic");
-    expect(VICTORIES.diplomatic.how).toMatch(/60%/);
-    expect(VICTORIES.diplomatic.how).toMatch(/200/);
+    expect(VICTORIES.diplomatic.how).toMatch(/two-thirds/);
+    expect(VICTORIES.diplomatic.how).toMatch(/300/);
     const shy = newGame(4), other = shy.civs.find(c => !c.human && !c.dormant && c.alive)!;
     other.contact = true; other.trust = 0; other.status = "peace";
     shy.council.formed = true; shy.turn = 220; shy.council.nextVote = 220;
     councilTurn(shy);
     expect(shy.council.leader).not.toBe(0);
-    expect(shy.notes[0].text).toMatch(/60% is needed/);
+    expect(shy.notes[0].text).toMatch(/two-thirds is needed/);
     checkVictories(shy, computeEconomy(shy));
     expect(shy.victories).not.toContain("diplomatic");
   });

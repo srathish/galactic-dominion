@@ -1,7 +1,7 @@
 import { GOVERNMENTS } from "../../data/space";
 import { AI_CLASSES, contact, fleetPower, knows, note, orderMove, roll, spawnShip, sysDist } from "../space/space";
 import { hostile } from "../combat/combat";
-import { DIPLOMATIC_MIN_TURN } from "../victory/victory";
+import { COUNCIL_MAJORITY, DIPLOMATIC_MIN_TURN } from "../victory/victory";
 import type { Civ, GameState } from "../types";
 
 export const civPower = (g: GameState, c: Civ) => fleetPower(g, c.id) + c.economy * 0.3;
@@ -124,18 +124,18 @@ export function civTurn(g: GameState) {
 /** Turns between Galactic Council elections. The rules text says 25; an earlier build waited 40, and the two are now the same on purpose.
  *  The first vote is scheduled 12 turns after the Council forms (see contact in space.ts). Later votes use this interval. */
 export const COUNCIL_INTERVAL = 25;
-/** The Galactic Council elects a leader every COUNCIL_INTERVAL turns. 60% of the vote elects you, and from turn DIPLOMATIC_MIN_TURN that is a Diplomatic victory. */
+/** The Galactic Council elects a leader every COUNCIL_INTERVAL turns. Two-thirds of the vote elects you, and from turn DIPLOMATIC_MIN_TURN that is a Diplomatic victory. */
 export function councilTurn(g: GameState) {
   if (!g.council.formed || g.turn < g.council.nextVote) return; g.council.nextVote = g.turn + COUNCIL_INTERVAL;
   const voters = g.civs.filter(c => !c.human && c.alive && c.contact && !c.dormant && c.key !== "voidborn"); if (!voters.length) return;
   const weight = (id: number) => Math.max(1, civSystems(g, id).length), mine = weight(0) * (1 + (knows(g, "galacticLaw") ? 0.5 : 0) + (knows(g, "galacticUnification") ? 1 : 0));
   const rival = voters.slice().sort((a, b) => civPower(g, b) - civPower(g, a))[0]; let yes = mine, total = mine;
   for (const c of voters) { total += weight(c.id); if (c.status === "vassal" || c.status === "alliance" || (c.id !== rival.id && effectiveTrust(g, c) > 30)) yes += weight(c.id); }
-  const share = yes / total, pct = (share * 100).toFixed(0), won = share >= 0.6, seated = won && g.turn >= DIPLOMATIC_MIN_TURN;
+  const share = yes / total, pct = (share * 100).toFixed(0), won = share >= COUNCIL_MAJORITY, seated = won && g.turn >= DIPLOMATIC_MIN_TURN;
   g.council.leader = seated ? 0 : rival.id;
   if (seated) note(g, `The Galactic Council elected you its leader with ${pct}% of the vote.`, "good");
   else if (won) note(g, `You won ${pct}% of the Council vote, but the Council will not elect you before turn ${DIPLOMATIC_MIN_TURN}. ${rival.name} leads it until then.`, "good");
-  else note(g, `The Galactic Council elected ${rival.name}. You won ${pct}% of the vote; 60% is needed${g.turn >= DIPLOMATIC_MIN_TURN ? "" : `, and a diplomatic victory opens on turn ${DIPLOMATIC_MIN_TURN}`}.`, "info");
+  else note(g, `The Galactic Council elected ${rival.name}. You won ${pct}% of the vote; two-thirds is needed${g.turn >= DIPLOMATIC_MIN_TURN ? "" : `, and a diplomatic victory opens on turn ${DIPLOMATIC_MIN_TURN}`}.`, "info");
 }
 /** The late-game crisis: a warning, then an invasion from outside the galaxy. */
 export function crisisTurn(g: GameState, speed: number) {

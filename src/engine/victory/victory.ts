@@ -2,13 +2,15 @@ import type { Economy } from "../economy/economy";
 import { knows, note } from "../space/space";
 import type { GameState } from "../types";
 
-/** A 60% Council vote before this turn does not elect you. Diplomatic victory was arriving on the first ballot, around the time the Council formed. */
-export const DIPLOMATIC_MIN_TURN = 200;
+/** A winning Council vote before this turn does not elect you. Diplomatic victory was arriving on the first ballot, around the time the Council formed. */
+export const DIPLOMATIC_MIN_TURN = 300;
+/** Share of the Council vote needed to be elected its leader. */
+export const COUNCIL_MAJORITY = 2 / 3;
 export const VICTORIES: Record<string, { name: string; how: string }> = {
   domination: { name: "Domination", how: "Every other major civilization is conquered or your vassal." },
   scientific: { name: "Scientific", how: "Complete the Unified theory of everything." },
   economic: { name: "Economic", how: "With Galactic markets, out-earn every other civilization combined for 30 turns." },
-  diplomatic: { name: "Diplomatic", how: `From turn ${DIPLOMATIC_MIN_TURN}, be elected leader of the Galactic Council with 60% of the vote.` },
+  diplomatic: { name: "Diplomatic", how: `From turn ${DIPLOMATIC_MIN_TURN}, be elected leader of the Galactic Council with two-thirds of the vote.` },
   cultural: { name: "Cultural", how: "Accumulate overwhelming culture." },
   ascension: { name: "Technological Ascension", how: "Choose an ascension path and complete the transformation." },
   megastructure: { name: "Megastructure", how: "Finish three megastructures, one of them a Dyson sphere." },

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useGame } from "../state/store";
 import { computeEconomy, ecoOf, empireMods, kardashev, shipCost, worldHabit } from "../engine/economy/economy";
-import { calendar, formatYear } from "../engine/calendar/calendar";
+import { gameCalendar, formatYear } from "../engine/calendar/calendar";
 import { MARKET_RATE } from "../engine/commands/commands";
 import { civPower, civSystems, DIPLO_ACTIONS, effectiveTrust, peacePrice, playerPower } from "../engine/diplomacy/diplomacy";
 import { canGoInterstellar, inSystemTurns, knows, sensorRange, shipStats } from "../engine/space/space";
@@ -22,13 +22,13 @@ function Empire({ game }: { game: GameState }) {
   const megasDone = game.systems.flatMap(s => (s.owner === 0 ? s.megas.filter(m => m.done) : [])), rivals = game.civs.filter(c => !c.human && !c.dormant && c.key !== "voidborn");
   const progress: Record<string, string> = {
     domination: `${rivals.filter(c => !c.alive || c.status === "vassal").length} of ${rivals.length} civilizations subdued`, scientific: knows(game, "unifiedTheory") ? "Done" : `${game.research.known.length} technologies known`,
-    economic: knows(game, "galacticMarkets") ? `${game.econLead} of 30 turns in the lead` : "Needs Galactic markets", diplomatic: game.council.formed ? `${game.council.leader === 0 ? "You lead the Council" : "Not leading"}. Next vote on turn ${game.council.nextVote}. 60% of the vote, from turn ${DIPLOMATIC_MIN_TURN}${game.turn < DIPLOMATIC_MIN_TURN ? ` (${DIPLOMATIC_MIN_TURN - game.turn} to go)` : ""}` : "No Council yet: meet three civilizations",
+    economic: knows(game, "galacticMarkets") ? `${game.econLead} of 30 turns in the lead` : "Needs Galactic markets", diplomatic: game.council.formed ? `${game.council.leader === 0 ? "You lead the Council" : "Not leading"}. Next vote on turn ${game.council.nextVote}. two-thirds of the vote, from turn ${DIPLOMATIC_MIN_TURN}${game.turn < DIPLOMATIC_MIN_TURN ? ` (${DIPLOMATIC_MIN_TURN - game.turn} to go)` : ""}` : "No Council yet: meet three civilizations",
     cultural: `${fmt(game.stock.culture)} of ${fmt(cultureGoal(game))} culture`, ascension: game.evolution && game.evolution !== "traditional" ? `${game.ascension.toFixed(0)}% transformed` : "Choose an ascension path first",
     megastructure: `${megasDone.length} of 3 finished${megasDone.some(m => m.id === "dysonSphere") ? "" : ", no Dyson sphere yet"}`, dimensional: megasDone.some(m => m.id === "genesisGate") ? "Done" : "Needs the Genesis gate", survival: game.crisis.defeated ? "Done" : game.crisis.active ? "The Voidborn are here" : "No crisis yet"
   };
   return (
     <Modal title="Empire overview">
-      <p>The Terran Commonwealth, {formatYear(calendar(game.turn, game.speed).year)}. A {GOVERNMENTS[game.government].name.toLowerCase()} of {formatPopulation(game.globalPopulation)} living in {eco.settlements.length} settlements across {game.worlds.filter(w => w.owner === 0).length} worlds.</p>
+      <p>The Terran Commonwealth, {formatYear(gameCalendar(game).year)}. A {GOVERNMENTS[game.government].name.toLowerCase()} of {formatPopulation(game.globalPopulation)} living in {eco.settlements.length} settlements across {game.worlds.filter(w => w.owner === 0).length} worlds.</p>
       <h3>Civilization scale</h3>
       <div className="kscale"><div className="ktrack"><i style={{ left: `${Math.min(100, (k / 5) * 100)}%` }} /></div><ol>{KARDASHEV.map(([a, b], i) => <li key={a} className={Math.floor(k) === i ? "here" : ""}><b>{a}</b><span>{b}</span></li>)}</ol></div>
       <p className="muted">You are Type {k.toFixed(2)}. Energy output and energy megastructures raise it.</p>
@@ -79,7 +79,7 @@ function Diplomacy({ game }: { game: GameState }) {
   return (
     <Modal title="Diplomacy" wide>
       {!translate && <p className="advice">You can talk, give gifts and fight, but treaties need Universal translation. Research it in the Culture and Diplomacy row.</p>}
-      <p className="muted">{game.council.formed ? `Galactic Council: ${game.council.leader === null ? "no leader yet" : game.council.leader === 0 ? "you lead it" : game.civs[game.council.leader].name + " leads it"}. Next vote on turn ${game.council.nextVote}. You need 60% of the vote, weighted by star systems, and the Council will not elect you before turn ${DIPLOMATIC_MIN_TURN}. Civilizations that trust you above 30 vote for you.` : `A Galactic Council forms once you have met three civilizations. Leading it with 60% of the vote from turn ${DIPLOMATIC_MIN_TURN} is a diplomatic victory.`}</p>
+      <p className="muted">{game.council.formed ? `Galactic Council: ${game.council.leader === null ? "no leader yet" : game.council.leader === 0 ? "you lead it" : game.civs[game.council.leader].name + " leads it"}. Next vote on turn ${game.council.nextVote}. You need two-thirds of the vote, weighted by star systems, and the Council will not elect you before turn ${DIPLOMATIC_MIN_TURN}. Civilizations that trust you above 30 vote for you.` : `A Galactic Council forms once you have met three civilizations. Leading it with two-thirds of the vote from turn ${DIPLOMATIC_MIN_TURN} is a diplomatic victory.`}</p>
       <div className="civs">{met.map(c => { const trust = effectiveTrust(game, c), def = CIVS.find(d => d.key === c.key), power = civPower(game, c);
         return (
           <div key={c.id} className={"civ" + (open === c.id ? " open" : "")}>

@@ -3,7 +3,7 @@ import { ShipsDrawer } from "./ShipsDrawer";
 import { idleColonyShips } from "./ColonyFleet";
 import { useGame, type Layer, type Panel } from "../state/store";
 import { DENSITY, builtDensity, densityLevel, computeEconomy, adjacencyBonus, districtCost, districtAllowed, ecoOf, empireMods, kardashev, shipCost, upgradeCost, worldHabit } from "../engine/economy/economy";
-import { calendar, formatYear } from "../engine/calendar/calendar";
+import { formatYear, gameCalendar } from "../engine/calendar/calendar";
 import { techAvailable, techCost } from "../engine/turns/turn";
 import { bestDistrictTile } from "../engine/generation/world";
 import { MAX_QUEUE, MARKET_RATE, rushCost, SETTLER, settlerBlocked, tileBuyer, tilePrice } from "../engine/commands/commands";
@@ -28,7 +28,7 @@ function Stat({ icon, label, value, delta, tip }: { icon: string; label: string;
   return <div className="stat" title={tip ?? label}><Icon name={icon} /><span className="lab">{label}</span><b className={value.startsWith("−") ? "neg" : ""}>{value}</b>{delta !== undefined && <i className={delta < 0 ? "neg" : "pos"}>{signed(delta)}</i>}</div>;
 }
 function TopBar({ game }: { game: GameState }) {
-  const eco = useMemo(() => computeEconomy(game), [game]), cal = calendar(game.turn, game.speed), n = eco.net;
+  const eco = useMemo(() => computeEconomy(game), [game]), cal = gameCalendar(game), n = eco.net;
   return (
     <header className="topbar">
       <div className="emblem"><svg viewBox="0 0 40 40" width="30" height="30" aria-hidden="true"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" strokeWidth="1.6" /><ellipse cx="20" cy="20" rx="17" ry="6.5" fill="none" stroke="currentColor" strokeWidth="1.2" transform="rotate(-28 20 20)" /><circle cx="20" cy="20" r="5" fill="currentColor" /></svg><div><b>Terran Commonwealth</b><span>Type {kardashev(game, eco).toFixed(2)} civilization</span></div></div>
@@ -263,9 +263,9 @@ function EventModal({ game }: { game: GameState }) {
 }
 function VictoryModal({ game }: { game: GameState }) {
   const seen = useGame(s => s.seenVictories), recovery = useGame(s => s.recoverySave), st = useGame.getState();
-  if (game.defeated) return <div className="modal top"><div className="sheet" role="dialog" aria-modal="true" aria-label="Defeat"><header><h2>Earth has fallen</h2></header><p>The home system is lost and the Commonwealth with it, in {formatYear(calendar(game.turn, game.speed).year)}.</p><div className="row"><button className="btn gold" onClick={() => st.startNew(Math.floor(Math.random() * 1e6))}>Start a new game</button>{recovery && <button className="btn" onClick={() => void useGame.getState().load("autosave")}>Load the autosave</button>}</div></div></div>;
+  if (game.defeated) return <div className="modal top"><div className="sheet" role="dialog" aria-modal="true" aria-label="Defeat"><header><h2>Earth has fallen</h2></header><p>The home system is lost and the Commonwealth with it, in {formatYear(gameCalendar(game).year)}.</p><div className="row"><button className="btn gold" onClick={() => st.startNew(Math.floor(Math.random() * 1e6))}>Start a new game</button>{recovery && <button className="btn" onClick={() => void useGame.getState().load("autosave")}>Load the autosave</button>}</div></div></div>;
   if (game.victories.length <= seen) return null; const id = game.victories[game.victories.length - 1];
-  return <div className="modal top"><div className="sheet" role="dialog" aria-modal="true" aria-label="Victory"><header><h2>{VICTORIES[id].name} victory</h2></header><p>{VICTORIES[id].how}</p><p className="muted">Achieved in {formatYear(calendar(game.turn, game.speed).year)}, turn {game.turn}. {game.victories.length} of 9 victories so far. You can keep playing.</p><div className="row"><button className="btn gold" onClick={() => st.ackVictories()}>Keep playing</button></div></div></div>;
+  return <div className="modal top"><div className="sheet" role="dialog" aria-modal="true" aria-label="Victory"><header><h2>{VICTORIES[id].name} victory</h2></header><p>{VICTORIES[id].how}</p><p className="muted">Achieved in {formatYear(gameCalendar(game).year)}, turn {game.turn}. {game.victories.length} of 9 victories so far. You can keep playing.</p><div className="row"><button className="btn gold" onClick={() => st.ackVictories()}>Keep playing</button></div></div></div>;
 }
 export function HUD() {
   const game = useGame(s => s.game), toast = useGame(s => s.toast), scale = useGame(s => s.scale), fade = useGame(s => s.fade), large = useGame(s => s.largeText), moveMode = useGame(s => s.moveMode), launch = useGame(s => s.launchFx);
