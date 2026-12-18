@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ERAS } from "../data/calendar";
-import { calendar } from "../engine/calendar/calendar";
+import { TECHS } from "../data/technologies";
+import { calendar, gameCalendar } from "../engine/calendar/calendar";
 import { applyCommand } from "../engine/commands/commands";
 import { EVENTS } from "../engine/events/events";
 import { newGame } from "../engine/simulation";
@@ -171,23 +172,29 @@ describe("all-ship automation", () => {
   });
 });
 
-describe("early calendar pacing", () => {
-  it("advances the first 50 standard turns at one or two years each", () => {
+describe("calendar pacing", () => {
+  it("runs about a year a turn early on, passes the era years, and speeds up smoothly with no jumps", () => {
     expect(calendar(1, "standard")).toMatchObject({ year: 2026, era: "Modern Humanity" });
-    expect(calendar(24, "standard")).toMatchObject({ year: 2049, era: "Modern Humanity" });
-    expect(calendar(25, "standard")).toMatchObject({ year: 2050, era: "Space Age" });
-    let prev = 2026;
-    for (let t = 2; t <= 50; t++) {
+    expect(calendar(25, "standard").year).toBe(2050);
+    expect(calendar(51, "standard").year).toBe(2100);
+    let prev = 2026, prevStep = 1;
+    for (let t = 2; t <= 456; t++) {
       const year = calendar(t, "standard").year, step = year - prev;
-      expect(step, `turn ${t}`).toBeGreaterThanOrEqual(1);
-      expect(step, `turn ${t}`).toBeLessThanOrEqual(2);
-      prev = year;
+      expect(step, `turn ${t}`).toBeGreaterThanOrEqual(t <= 40 ? 0 : 1);
+      if (t <= 50) expect(step, `turn ${t}`).toBeLessThanOrEqual(3);
+      // no sudden change of pace: each turn is at most about 15% longer than the one before (rounding aside)
+      if (t > 60) expect(step / prevStep, `turn ${t}`).toBeLessThan(1.18);
+      if (step > 0) prevStep = step; prev = year;
     }
-    expect(calendar(50, "standard").year).toBe(2098);
-    expect(calendar(50, "standard").era).toBe("Space Age");
-    expect(calendar(51, "standard")).toMatchObject({ year: 2100, era: "Interplanetary Age" });
-    const passed = ERAS.slice(0, -1).reduce((sum, era) => sum + era.turns, 0);
-    expect(calendar(passed + 1, "standard").year).toBe(ERAS[ERAS.length - 1].from);
     expect(calendar(1 + ERAS.reduce((sum, era) => sum + era.turns, 0), "standard").year).toBe(ERAS[ERAS.length - 1].to);
+  });
+  it("names the era from milestones, with the calendar as a fallback", () => {
+    const g = newGame(7);
+    expect(gameCalendar(g).era).toBe("Modern Humanity");
+    g.stats.firstLaunch = 3; expect(gameCalendar(g).era).toBe("Space Age");
+    g.stats.firstColony = 9; g.stats.firstInterstellar = 20; expect(gameCalendar(g).era).toBe("Interstellar Age");
+    const late = newGame(8); late.turn = 140; expect(gameCalendar(late).eraIndex).toBe(calendar(140, "standard").eraIndex);
+    late.stats.firstLaunch = 2; late.stats.firstColony = 5; late.stats.firstInterstellar = 60; late.council.formed = true; for (const id of Object.keys(TECHS)) if (TECHS[id].tier <= 6 && !late.research.known.includes(id)) late.research.known.push(id);
+    expect(gameCalendar(late).eraIndex).toBeGreaterThan(calendar(140, "standard").eraIndex);
   });
 });
