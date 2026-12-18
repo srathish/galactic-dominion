@@ -3,11 +3,13 @@ import { BODY, DISCOVERIES, HULLS, MEGAS, STAR } from "../data/space";
 import { awaitingDeparture, canColonize, colonyCapacity, designOf, findRoute, megaAllowed, shipStats, sysDist, knows } from "../engine/space/space";
 import type { GameState, Ship } from "../engine/types";
 import { Dot } from "./common";
+import { AttackBox } from "./Orders";
+import { armDrag } from "../rendering/ShipDrag";
 
 function ShipRow({ game, ship }: { game: GameState; ship: Ship }) {
   const picked = useGame(s => s.selectedShips), st = useGame.getState(), stats = shipStats(game, ship), on = picked.includes(ship.id);
   const left = ship.eta + ship.route.slice(1).reduce((a, h) => a + h.turns, 0), where = ship.transit ? `${awaitingDeparture(ship) ? "leaving for" : "flying to"} ${ship.destBody !== null ? game.bodies[ship.destBody].name + ", " : ""}${game.systems[ship.route[ship.route.length - 1]?.sys ?? ship.sys].name}, ${left} turn${left === 1 ? "" : "s"}` : ship.destBody !== null ? `flying to ${game.bodies[ship.destBody].name}, ${ship.inSysEta} turn${ship.inSysEta === 1 ? "" : "s"}` : ship.body !== null ? `at ${game.bodies[ship.body].name}` : `in ${game.systems[ship.sys].name}`;
-  return <div className={"shiprow" + (on ? " on" : "")}><label><input type="checkbox" checked={on} disabled={ship.transit && !awaitingDeparture(ship)} onChange={() => st.selectShips(on ? picked.filter(i => i !== ship.id) : [...picked, ship.id])} /><span><b>{stats.name}</b><small>{where} · hull {ship.hp} of {stats.maxHp}{stats.atk > 0 ? ` · attack ${stats.atk.toFixed(0)}` : ""}</small></span></label><button type="button" className={"chip" + (ship.auto ? " on" : "")} aria-pressed={!!ship.auto} aria-label={`${ship.auto ? "Stop automating" : "Automate"} ${stats.name}`} onClick={() => st.dispatch({ type: "autoShip", ships: [ship.id], on: !ship.auto })}>Auto</button></div>;
+  return <div className={"shiprow" + (on ? " on" : "")}><label onPointerDown={e => { if (e.button === 0 && !(ship.transit && !awaitingDeparture(ship))) armDrag(on ? picked : [ship.id], e.clientX, e.clientY); }}><input type="checkbox" checked={on} disabled={ship.transit && !awaitingDeparture(ship)} onChange={() => st.selectShips(on ? picked.filter(i => i !== ship.id) : [...picked, ship.id])} /><span><b>{stats.name}</b><small>{where} · hull {ship.hp} of {stats.maxHp}{stats.atk > 0 ? ` · attack ${stats.atk.toFixed(0)}` : ""}</small></span></label><button type="button" className={"chip" + (ship.auto ? " on" : "")} aria-pressed={!!ship.auto} aria-label={`${ship.auto ? "Stop automating" : "Automate"} ${stats.name}`} onClick={() => st.dispatch({ type: "autoShip", ships: [ship.id], on: !ship.auto })}>Auto</button></div>;
 }
 /** Selection panel for the solar system and galaxy views: worlds, ships, orders, outposts, gates and megastructures. */
 export function SpacePanel({ game }: { game: GameState }) {
@@ -50,7 +52,7 @@ export function SpacePanel({ game }: { game: GameState }) {
         </dl>
         {!sys.explored && <p className="muted">Send a probe or any ship to chart its worlds and investigate anything unusual.</p>}
         {sys.explored && sys.megas.length > 0 && <p>{sys.megas.map(m => `${MEGAS[m.id].name} ${m.done ? "finished" : `stage ${m.stage} of ${MEGAS[m.id].stages}`}`).join("; ")}</p>}
-        {foreign.map(c => <p key={c} className={game.civs[c].status === "war" ? "neg" : ""}><Dot color={game.civs[c].color} />{game.civs[c].name}: {game.ships.filter(s => s.civ === c && s.sys === sysId && !s.transit).length} ships here{game.civs[c].status === "war" ? " (enemy)" : ""}</p>)}
+        <AttackBox game={game} sys={sysId} />{foreign.map(c => <p key={c} className={game.civs[c].status === "war" ? "neg" : ""}><Dot color={game.civs[c].color} />{game.civs[c].name}: {game.ships.filter(s => s.civ === c && s.sys === sysId && !s.transit).length} ships here{game.civs[c].status === "war" ? " (enemy)" : ""}</p>)}
         {owner && !owner.human && owner.home === sysId && <p className="muted">This is the home system of {owner.name}.</p>}
         <div className="row"><button className="btn gold" disabled={!sys.explored} onClick={() => st.goTo("system", sysId)}>{sys.explored ? "Enter system" : "Not charted yet"}</button><button className="btn" onClick={() => st.focusPoint(sys.x, sys.y, true)}>Centre</button></div>
         {orders}
@@ -95,7 +97,7 @@ export function SpacePanel({ game }: { game: GameState }) {
           {!sysMegas.some(m => knows(game, m.requires)) && !knows(game, "artificialWormholes") && <p className="muted">No megastructure technology yet. Start with Space elevator or Dyson swarm research.</p>}
         </div>
       </>)}
-      {foreign.map(c => <p key={c} className={game.civs[c].status === "war" ? "neg" : ""}><Dot color={game.civs[c].color} />{game.civs[c].name}: {game.ships.filter(s => s.civ === c && s.sys === sysId && !s.transit).length} ships in this system</p>)}
+      <AttackBox game={game} sys={sysId} />{foreign.map(c => <p key={c} className={game.civs[c].status === "war" ? "neg" : ""}><Dot color={game.civs[c].color} />{game.civs[c].name}: {game.ships.filter(s => s.civ === c && s.sys === sysId && !s.transit).length} ships in this system</p>)}
       {orders}
       {sys.anomaly === null && game.discoveries.length > 0 && sysId !== 0 && <p className="muted">Discoveries so far: {[...new Set(game.discoveries)].map(d => DISCOVERIES[d].name).join(", ")}.</p>}
       <p className="muted">{HULLS.probe.name}s and scouts survey a world by flying to it.</p>

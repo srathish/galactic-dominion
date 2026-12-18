@@ -139,6 +139,18 @@ export function moveShips(g: GameState) {
     } else if (ship.destBody !== null) { ship.inSysEta--; if (ship.inSysEta <= 0) { ship.body = ship.destBody; ship.destBody = null; arriveBody(g, ship); } }
   }
 }
+/** What an order would take before it is given: turns to arrive (the slowest ship), or why it cannot go. */
+export function previewOrder(g: GameState, ships: Ship[], sys: number, body: number | null): { turns: number; error: string | null } {
+  let turns = 0, error: string | null = null, ok = 0;
+  for (const s of ships) {
+    if (s.transit && !awaitingDeparture(s)) { error = "Already between stars"; continue; }
+    if (sys === s.sys) { if (body !== s.body) turns = Math.max(turns, inSystemTurns(g)); ok++; continue; }
+    if (s.civ === 0 && !canGoInterstellar(g)) { error = "No interstellar drive yet"; continue; }
+    const r = findRoute(g, s.civ, s.sys, sys); if (!r || !r.length) { error = "Out of range of your drives"; continue; }
+    turns = Math.max(turns, r.reduce((a, h) => a + h.turns, 0) + (body !== null ? inSystemTurns(g) : 0)); ok++;
+  }
+  return { turns, error: ok ? null : error ?? "Nothing to send" };
+}
 /** A ship ordered to another star that has not left yet: it still sits at its world, so its orders can be changed. */
 export const awaitingDeparture = (s: Ship) => s.transit && s.route.length > 0 && s.body !== null;
 /** Drops a ship's travel orders where it is, if it has not left for another star. */

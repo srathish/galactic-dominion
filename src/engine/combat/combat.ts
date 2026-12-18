@@ -7,8 +7,12 @@ export const hostile = (g: GameState, a: number, b: number): boolean => {
   if (A.human) return B.status === "war" && B.contact; if (B.human) return A.status === "war" && A.contact;
   return A.wars.includes(b) || B.wars.includes(a);
 };
-interface Unit { ship: Ship | null; hp: number; max: number; atk: number; weapon: string | null; defense: string | null; }
+export interface Unit { ship: Ship | null; hp: number; max: number; atk: number; weapon: string | null; defense: string | null; }
 function side(g: GameState, civ: number, sys: number): Unit[] {
+  return forces(g, civ, sys);
+}
+/** Everything a civilization would fight with in a system this turn: its ships there plus, in a system it owns, orbital defences. */
+export function forces(g: GameState, civ: number, sys: number): Unit[] {
   const units: Unit[] = g.ships.filter(s => s.civ === civ && s.sys === sys && !s.transit).map(s => { const st = shipStats(g, s); return { ship: s, hp: s.hp, max: st.maxHp, atk: st.atk, weapon: st.weapon, defense: st.defense }; });
   if (g.systems[sys].owner === civ) {
     let bases = 0;
@@ -72,4 +76,18 @@ function conquer(g: GameState, sys: number, by: number) {
   if (by === 0) { g.stats.conquests = (g.stats.conquests ?? 0) + 1; note(g, `You conquered ${s.name} from ${g.civs[old].name}.`, "good"); if (g.civs[old].home === sys && !g.event) g.event = { id: "conquest", data: old }; }
   else if (old === 0) { note(g, `${s.name} has fallen to ${g.civs[by].name}.`, "warn"); if (sys === 0) g.defeated = true; }
   const c = g.civs[old]; if (!c.human && !g.systems.some(x => x.owner === old)) { c.alive = false; g.ships = g.ships.filter(x => x.civ !== old); note(g, `${c.name} has been destroyed.`); }
+}
+
+/** What an attack on a system would look like: both sides' strength, a rough forecast, and the siege timer. */
+export function attackOutlook(g: GameState, sys: number, foe: number) {
+  const mine = forces(g, 0, sys).filter(u => u.ship), theirs = forces(g, foe, sys);
+  const sum = (u: Unit[], k: "atk" | "hp") => Math.round(u.reduce((a, x) => a + Math.max(0, x[k]), 0));
+  const my = { ships: mine.length, armed: mine.filter(u => u.atk > 0).length, atk: sum(mine, "atk"), hp: sum(mine, "hp") };
+  const their = { ships: theirs.filter(u => u.ship).length, stations: theirs.filter(u => !u.ship).length, atk: sum(theirs, "atk"), hp: sum(theirs, "hp") };
+  // turns each side needs to wear the other down; the side that needs fewer usually wins
+  const myTurns = my.atk > 0 ? their.hp / my.atk : Infinity, theirTurns = their.atk > 0 ? my.hp / their.atk : Infinity;
+  const ratio = theirTurns / Math.max(0.01, myTurns);
+  const forecast: "none" | "win" | "likely" | "close" | "loss" = my.atk <= 0 ? "none" : their.hp <= 0 ? "win" : ratio > 1.8 ? "win" : ratio > 1.15 ? "likely" : ratio > 0.8 ? "close" : "loss";
+  const s = g.systems[sys], need = 3; // matches resolveCombat: a rival's system falls after 3 turns of siege
+  return { my, their, forecast, siege: s.siegeBy === 0 ? s.siege : 0, siegeNeed: need };
 }

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { useEffect, useMemo, useRef } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { MapControls } from "@react-three/drei";
+import { ShipDrag } from "./ShipDrag";
 import { useGame } from "../state/store";
 import { districtAllowed } from "../engine/economy/economy";
 import { explorationReach } from "../engine/space/space";
@@ -275,7 +276,7 @@ export function Scene() {
         const el = gl.domElement;
         el.addEventListener("webglcontextlost", e => e.preventDefault());
       }}>
-      <Universe low={low} />
+      <Universe low={low} /><ShipDrag />
       <LabelProjector />
       <PresentFrame />
     </Canvas>

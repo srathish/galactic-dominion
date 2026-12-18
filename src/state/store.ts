@@ -29,6 +29,12 @@ interface Store {
   toTitle(): void; play(): void;
   beginNew(seed: number, opts?: GameOptions): Promise<void>; beginScenario(kind: string): Promise<void>; openGame(g: GameState, save?: { id: string; name: string } | null): Promise<void>;
   saveAs(name: string, id?: string): Promise<SaveMeta | null>; loadSlot(id: string): Promise<boolean>;
+  /** Dragging ships to a destination: who, where the drag started on screen, the pointer now, and the world or star under it. */
+  drag: { ships: number[]; x0: number; y0: number; x: number; y: number } | null; dragTarget: { sys: number; body: number | null } | null;
+  setDrag(d: Store["drag"]): void; setDragTarget(t: Store["dragTarget"]): void;
+  /** Sends ships to a world or star; against an empire you are at peace with it asks first. */
+  orderShips(ships: number[], sys: number, body: number | null): void;
+  confirmWar: { civ: number; ships: number[]; sys: number; body: number | null } | null; resolveWar(choice: "war" | "move" | "cancel"): void;
   toast: { text: string; n: number } | null; lowQuality: boolean; largeText: boolean; savedAt: string | null; seenVictories: number; launchFx: number; recoverySave: boolean;
   dispatch(c: Command): boolean;
   goTo(scale: Scale, id?: number): void;
@@ -43,6 +49,10 @@ let counter = 0, lastBlockedSay = 0;
 /** A tooltip: what something is and what it does. */
 export interface Tip { title: string; kind?: string; lines: string[]; /** set by a menu button rather than the 3D map */ ui?: boolean }
 
+/** Whose a destination is: the world's owner, or the system's owner when no world is picked. Null when it is yours or nobody's. */
+export function targetOwner(g: GameState, sys: number, body: number | null): number | null {
+  const o = body !== null ? g.bodies[body]?.owner ?? g.systems[sys].owner : g.systems[sys].owner; return o !== null && o !== 0 ? o : null;
+}
 /** Shows the loading screen, lets it paint, does the heavy work, then gives the map a moment to build before fading out. */
 async function withLoading(set: (p: Partial<Store>) => void, text: string, work: () => void) {
   set({ loading: text }); await new Promise(r => setTimeout(r, 60));
@@ -54,7 +64,7 @@ export const useGame = create<Store>((set, get) => ({
   setFocusSystem: id => { if (get().focusSystem !== id) set({ focusSystem: id }); },
   setFocusBody: id => { if (get().focusBody !== id) set({ focusBody: id }); },
   selectedTile: null, hoverTile: null, selectedBody: null, selectedSystem: null, selectedShips: [], moveMode: false,
-  screen: "title", loading: null, currentSave: null, panel: null, placing: null, layer: "none", focus: null, cityTab: "districts", toast: null, lowQuality: false, largeText: false, savedAt: null, seenVictories: 0, launchFx: 0, recoverySave: false,
+  screen: "title", loading: null, currentSave: null, drag: null, dragTarget: null, confirmWar: null, panel: null, placing: null, layer: "none", focus: null, cityTab: "districts", toast: null, lowQuality: false, largeText: false, savedAt: null, seenVictories: 0, launchFx: 0, recoverySave: false,
   dispatch(c) {
     const before = get().game, next = structuredClone(before), err = applyCommand(next, c);
     if (err) { get().say(err); sfx("error"); return false; }
@@ -152,6 +162,21 @@ export const useGame = create<Store>((set, get) => ({
   },
   async beginNew(seed, opts) { await withLoading(set, "Forming the galaxy", () => { get().startNew(seed, opts); set({ screen: "game", currentSave: null }); }); },
   async beginScenario(kind) { await withLoading(set, "Playing the early centuries for you", () => { get().startScenario(kind); set({ screen: "game", currentSave: null }); }); },
+  setDrag: d => set({ drag: d }), setDragTarget: t => { const c = get().dragTarget; if (c === t || (c && t && c.sys === t.sys && c.body === t.body)) return; set({ dragTarget: t }); },
+  orderShips(ships, sys, body) {
+    const st = get(), g = st.game, foe = targetOwner(g, sys, body);
+    if (foe !== null && g.civs[foe]?.contact && g.civs[foe].status !== "war") { set({ confirmWar: { civ: foe, ships, sys, body } }); return; }
+    if (st.dispatch({ type: "moveShips", ships, sys, body })) {
+      const where = body !== null ? g.bodies[body].name : g.systems[sys].name;
+      st.say(foe !== null && g.civs[foe]?.status === "war" ? `Attack ordered on ${where}. Battles are fought at the end of each turn once your warships arrive.` : `Course set for ${where}.`);
+      set({ moveMode: false });
+    }
+  },
+  resolveWar(choice) {
+    const c = get().confirmWar; set({ confirmWar: null }); if (!c || choice === "cancel") return;
+    if (choice === "war" && !get().dispatch({ type: "diplomacy", civ: c.civ, action: "war" })) return;
+    if (c.ships.length) get().orderShips(c.ships, c.sys, c.body);
+  },
   toTitle: () => set({ screen: "title", panel: null, placing: null, moveMode: false }),
   play: () => set({ screen: "game" })
 }));

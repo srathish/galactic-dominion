@@ -246,3 +246,11 @@ select option{background:#0d1422;color:#e6ebf5}
 .orbit span:nth-child(2){inset:14px;animation-duration:1.6s;animation-direction:reverse}.orbit span:nth-child(3){inset:30px;animation-duration:1s;border-color:rgba(127,176,230,.3)}.orbit span:nth-child(3)::after{background:var(--blue);box-shadow:0 0 10px var(--blue)}
 @keyframes orbit{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.orbit span{animation:none}}
+
+/* Dragging ships, attack previews */
+.drag-line{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:89}.drag-line line{stroke:var(--gold);stroke-width:2;stroke-dasharray:7 6}.drag-line circle{fill:rgba(226,178,74,.18);stroke:var(--gold);stroke-width:2}
+.drag-card{position:fixed;z-index:90;isolation:isolate;pointer-events:none;width:280px;display:grid;gap:4px;padding:10px 12px;border-radius:10px;background:#0a101c;border:1px solid var(--gold);box-shadow:0 10px 30px rgba(0,0,0,.5);font-size:13px}.drag-card.hostile{border-color:var(--bad)}
+.drag-card .bad,.outlook .bad,.forecast.bad{color:var(--bad)}.drag-card .warn,.forecast.warn{color:var(--gold2)}.forecast.good{color:var(--good)}
+.outlook{display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.03)}.forecast{font:600 15px var(--cond);letter-spacing:.06em;text-transform:uppercase}
+.outlook .sides{display:grid;grid-template-columns:1fr 1fr;gap:8px}.outlook .sides div{display:grid;gap:1px;font-size:12px}.outlook .sides b{font-size:13px}.outlook p{margin:0;font-size:12px}
+.attack-box{display:grid;gap:6px;margin:8px 0;padding:10px;border:1px solid rgba(255,139,139,.35);border-radius:10px;background:rgba(255,139,139,.04)}.attack-box h4{margin:0}.attack-box p{margin:0}

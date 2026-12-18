@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useGame } from "../state/store";
 import { awaitingDeparture, designOf } from "../engine/space/space";
 import { HULLS } from "../data/space";
+import { armDrag } from "../rendering/ShipDrag";
 import type { GameState, Ship } from "../engine/types";
 
 type Filter = "idle" | "moving" | "auto" | "all";
@@ -65,7 +66,7 @@ export function ShipsDrawer({ game }: { game: GameState }) {
             {f === "idle" && <p className="muted small">{hint}</p>}
             <ul>{list.map(s => { const name = designOf(game, s.design).name, sel = selected.includes(s.id);
               return <li key={s.id} className={"fleet-row" + (sel ? " on" : "")}>
-                <button className="fleet-name" onClick={() => locate(s)} title="Show it on the map"><b>{name}</b><small>{status(s)}</small></button>
+                <button className="fleet-name" onClick={() => locate(s)} onPointerDown={e => { if (e.button === 0 && !(s.transit && !awaitingDeparture(s))) armDrag(sel ? selected : [s.id], e.clientX, e.clientY); }} title="Click to show it on the map, or drag it onto a world or star"><b>{name}</b><small>{status(s)}</small></button>
                 <div className="fleet-acts">
                   {!(s.transit && !awaitingDeparture(s)) && <button className={"chip" + (sel && moveMode ? " on" : "")} onClick={() => move(s)} title="Pick where it goes">Move</button>}
                   {canStop(s) && <button className="chip" onClick={() => stop(s)} title="Cancel its orders and stay here">Stop</button>}

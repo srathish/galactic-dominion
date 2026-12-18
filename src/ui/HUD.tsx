@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LoadingScreen, TitleScreen } from "./Menus";
+import { DragPreview, WarPrompt } from "./Orders";
 import { ShipsDrawer } from "./ShipsDrawer";
 import { buttonTip, districtTip, shipTip, tileTip } from "../rendering/tips";
 import { idleColonyShips } from "./ColonyFleet";
@@ -296,7 +297,7 @@ export function HUD() {
       <TurnDock game={game} /><Panels game={game} /><ShipsDrawer game={game} /><EventModal game={game} /><VictoryModal game={game} />
       {moveMode && <div className="banner" role="status">Choose a destination: click a {scale === "galaxy" ? "star" : "world, or zoom out and click another star"}. Escape cancels.</div>}
       {launch > 0 && game.stats.launchTurn === game.turn - 1 && game.stats.firstLaunch === game.stats.launchTurn && <div className="banner gold" key={"l" + launch} role="status">Liftoff. Humanity's first mission from the new spaceport is on its way.</div>}
-      {toast && <div className="toast" key={toast.n} role="status">{toast.text}</div>}<LoadingScreen />
+      {toast && <div className="toast" key={toast.n} role="status">{toast.text}</div>}<DragPreview /><WarPrompt /><LoadingScreen />
     </div>
   );
 }
