@@ -322,7 +322,8 @@ describe("exploration-gated zoom", () => {
     expect(zoomCeiling(1e9)).toBe(4);
     const low = lodBlend(0), high = lodBlend(4), mid = lodBlend(1);
     expect(low.surface).toBeGreaterThan(0.9); expect(high.galaxy).toBeGreaterThan(0.9); expect(high.surface).toBe(0);
-    expect(mid.surface).toBeGreaterThan(0); expect(mid.orbit).toBeGreaterThan(0);
+    // the flat map and the 3D planet never overlap: one switch height, no crossfade
+    expect(mid.surface).toBe(0); expect(mid.orbit).toBeGreaterThan(0); expect(lodBlend(0.9).surface).toBe(1); expect(lodBlend(0.9).orbit).toBe(0);
     const g = newGame(2);
     const hidden = g.systems.filter(s => !s.seen);
     expect(hidden.length).toBeGreaterThan(0);

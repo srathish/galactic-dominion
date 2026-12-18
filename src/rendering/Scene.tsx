@@ -9,9 +9,9 @@ import { surfaceView, type WorldKind } from "../engine/types";
 import { buildField } from "./field";
 import { Clouds, developedKey, Nature, Rivers, Roads, Terrain, Water } from "./World";
 import { CityLabels, LaunchFx, Overlays, Settlements } from "./Civilization";
-import { GalaxyScene, SystemScene } from "./Space";
+import { bodyWorld, GalaxyScene, starWorld, SystemScene } from "./Space";
 import { LabelProjector } from "./labels";
-import { altitudeDistance, contentScale, lodBlend, pinchAltitudeDelta, systemCenterT, zoomCeiling, zoomFrame } from "./zoom";
+import { altitudeDistance, contentScale, GALAXY_SWITCH, lodBlend, pinchAltitudeDelta, SURFACE_SWITCH, systemCenterT, zoomCeiling, zoomFrame } from "./zoom";
 
 type Controls = { target: THREE.Vector3; update(): void; minDistance: number; maxDistance: number };
 const SKY: Record<WorldKind, string> = { terran: "#a9c6e2", ring: "#a9c6e2", ocean: "#9cc4e4", barren: "#04060b", desert: "#d7b089", ice: "#cfe0ee", volcanic: "#3a221c", toxic: "#a3ad6c" };
@@ -56,6 +56,18 @@ function CameraRig({ resetKey, start, offset, halfW, halfH, resolve }: RigProps)
       e.preventDefault();
       const st = useGame.getState();
       const step = Math.min(0.16, Math.abs(e.deltaY) / 650) || 0.06;
+      // Scrolling in from space heads for the planet under the cursor, not always the home world.
+      // Scrolling in heads for the star or planet under the cursor.
+      if (e.deltaY < 0 && st.altitude >= SURFACE_SWITCH) {
+        const galaxy = st.altitude >= GALAXY_SWITCH, pool = galaxy ? starWorld : bodyWorld;
+        const r = el.getBoundingClientRect(), mx = ((e.clientX - r.left) / r.width) * 2 - 1, my = -((e.clientY - r.top) / r.height) * 2 + 1, pv = new THREE.Vector3();
+        let best: number | null = null, bd = galaxy ? 0.22 : 0.3;
+        for (const [id, w] of pool) { pv.copy(w).project(camera); if (pv.z < -1 || pv.z > 1) continue; const d = Math.hypot(pv.x - mx, (pv.y - my) * (r.height / r.width)); if (d < bd) { bd = d; best = id; } }
+        if (best !== null) {
+          if (galaxy) { if (st.focusSystem !== best) { st.setFocusSystem(best); const w = starWorld.get(best)!; anim.current = { to: new THREE.Vector3(w.x, 0, w.z), t: 0 }; } }
+          else st.setFocusBody(best);
+        }
+      }
       st.setAltitude(st.altitude + Math.sign(e.deltaY) * step);
     };
     // MapControls keeps enableZoom off so its dolly cannot fight the altitude lock. A two-finger pinch writes altitude directly.
@@ -70,12 +82,15 @@ function CameraRig({ resetKey, start, offset, halfW, halfH, resolve }: RigProps)
     };
     const onTouchEnd = (e: TouchEvent) => { if (e.touches.length < 2) pinch = 0; };
     el.addEventListener("wheel", onWheel, { passive: false });
+    // Name plates sit on top of the map; scrolling over one should zoom as if over the map beneath it.
+    const onPlateWheel = (e: WheelEvent) => { if ((e.target as HTMLElement)?.closest?.("#labels")) onWheel(e); };
+    window.addEventListener("wheel", onPlateWheel, { passive: false });
     el.addEventListener("touchstart", onTouchStart, { passive: true });
     el.addEventListener("touchmove", onTouchMove, { passive: false });
     el.addEventListener("touchend", onTouchEnd);
     el.addEventListener("touchcancel", onTouchEnd);
     return () => {
-      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("wheel", onWheel); window.removeEventListener("wheel", onPlateWheel);
       el.removeEventListener("touchstart", onTouchStart);
       el.removeEventListener("touchmove", onTouchMove);
       el.removeEventListener("touchend", onTouchEnd);
@@ -98,6 +113,13 @@ function CameraRig({ resetKey, start, offset, halfW, halfH, resolve }: RigProps)
     anim.current = { to, t: 0 };
     if (focus.zoom) useGame.getState().setAltitude(0.14);
   }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Entering a different star system: the new system is drawn at the anchor point, so bring the camera back over it.
+  const systemId = useGame(s => s.system), lastSystem = useRef(systemId);
+  useEffect(() => {
+    if (!controls || lastSystem.current === systemId) return; lastSystem.current = systemId; anim.current = null;
+    const dx = zoomFrame.x - controls.target.x, dz = zoomFrame.z - controls.target.z;
+    controls.target.x += dx; controls.target.z += dz; camera.position.x += dx; camera.position.z += dz; controls.update();
+  }, [systemId, controls]); // eslint-disable-line react-hooks/exhaustive-deps
   const fwd = useMemo(() => new THREE.Vector3(), []), right = useMemo(() => new THREE.Vector3(), []), move = useMemo(() => new THREE.Vector3(), []), off = useMemo(() => new THREE.Vector3(), []), up = useMemo(() => new THREE.Vector3(0, 1, 0), []);
   useFrame((_, dt) => {
     if (!controls) return;
@@ -119,7 +141,7 @@ function CameraRig({ resetKey, start, offset, halfW, halfH, resolve }: RigProps)
       move.copy(a.to).sub(controls.target).multiplyScalar(ease); controls.target.add(move); camera.position.add(move);
       if (a.t >= 1) anim.current = null;
     }
-    if (scales.surface > 0.995) {
+    if (alt < SURFACE_SWITCH) {
       if (zoomFrame.frozen) {
         const onMap = Math.abs(controls.target.x) <= halfW + 8 && Math.abs(controls.target.z) <= halfH + 8;
         if (!onMap) {
@@ -159,7 +181,7 @@ function CameraRig({ resetKey, start, offset, halfW, halfH, resolve }: RigProps)
 }
 
 function Universe({ low }: { low: boolean }) {
-  const game = useGame(s => s.game), worldId = useGame(s => s.world), altitude = useGame(s => s.altitude), selected = useGame(s => s.selectedTile), hover = useGame(s => s.hoverTile), layer = useGame(s => s.layer), placing = useGame(s => s.placing);
+  const focusBody = useGame(s => s.focusBody), game = useGame(s => s.game), worldId = useGame(s => s.world), altitude = useGame(s => s.altitude), selected = useGame(s => s.selectedTile), hover = useGame(s => s.hoverTile), layer = useGame(s => s.layer), placing = useGame(s => s.placing);
   const alt = Math.min(altitude, zoomCeiling(explorationReach(game)));
   const blend = lodBlend(alt), scales = contentScale(alt);
   const view = useMemo(() => surfaceView(game, worldId), [game, worldId]);
@@ -168,7 +190,7 @@ function Universe({ low }: { low: boolean }) {
   const placingFor = selected !== null ? view.tiles[selected]?.owner ?? null : null;
   const wet = view.kind === "terran" || view.kind === "ocean" || view.kind === "ring", sky = SKY[view.kind];
   const home = view.settlements[0]?.tile ?? Math.floor(view.tiles.length / 2 + view.cols / 2);
-  const body = game.bodies[view.body], sys = game.systems[body.system];
+  const systemId = useGame(s => s.system), body = game.bodies[view.body], sys = game.systems[systemId] ?? game.systems[body.system];
   const fogColor = useMemo(() => {
     const c = new THREE.Color(sky);
     c.lerp(new THREE.Color("#071018"), 1 - blend.surface);
@@ -206,7 +228,7 @@ function Universe({ low }: { low: boolean }) {
       )}
       {showSystem && (
         <ZoomLayer scale={scales.system} mode="local">
-          <SystemScene game={game} systemId={sys.id} centerBody={view.body} centerT={systemCenterT(alt)} showLabels={blend.surface < 0.45 && blend.orbit + blend.system > 0.35} />
+          <SystemScene game={game} systemId={sys.id} centerBody={focusBody !== null && game.bodies[focusBody]?.system === sys.id ? focusBody : body.system === sys.id ? view.body : null} centerT={systemCenterT(alt)} showLabels={blend.surface < 0.45 && blend.orbit + blend.system > 0.35} />
         </ZoomLayer>
       )}
       {showGalaxy && (

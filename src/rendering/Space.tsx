@@ -33,6 +33,11 @@ function hullRole(game: GameState, design: string): "probe" | "colony" | "war" |
   return role === "scout" ? "probe" : role === "constructor" ? "builder" : role === "colony" ? "colony" : role === "war" ? "war" : "probe";
 }
 /** One star system: the star, its worlds on their orbits, ships, outposts and megastructures. */
+/** World-space position of each planet and moon in the system view, refreshed every frame, so the camera can tell which one the cursor is over. */
+export const bodyWorld = new Map<number, THREE.Vector3>();
+/** World-space position of each charted star in the galaxy view. */
+export const starWorld = new Map<number, THREE.Vector3>();
+
 export function SystemScene({ game, systemId, centerBody = null, centerT = 1, showLabels = true }: { game: GameState; systemId: number; centerBody?: number | null; centerT?: number; showLabels?: boolean }) {
   const sys = game.systems[systemId], star = STAR[sys.star], bodies = sys.bodies.map(i => game.bodies[i]), selected = useGame(s => s.selectedBody);
   const texKey = bodies.map(b => b.id + ":" + (b.world !== null ? game.worlds[b.world].tiles.filter(t => t.district || t.urban).length + Math.floor(game.worlds[b.world].terraform * 8) : "x")).join(",");
@@ -66,8 +71,7 @@ export function SystemScene({ game, systemId, centerBody = null, centerT = 1, sh
       v.set(pp.x + Math.cos(spin) * rad, Math.sin(spin * 0.7) * 0.12, pp.z + Math.sin(spin) * rad);
     } else { const a = hash2(b.id, 5, game.seed) * 6.283 + t / Math.sqrt(b.orbit + 1); v.set(Math.cos(a) * orbitR(b), 0, Math.sin(a) * orbitR(b)); }
     pos.current.set(b.id, v); groups.current.get(b.id)?.position.copy(v);
-    if (showLabels) { const lp = labelPos.get("b" + b.id) ?? new THREE.Vector3(); lp.set(v.x, bodyR(b) + (b.parent !== null ? 0.7 : 0.9), v.z); labelPos.set("b" + b.id, lp); }
-    else labelPos.delete("b" + b.id);
+    if (!showLabels) labelPos.delete("b" + b.id);
   };
   useFrame((_, dt) => {
     clock.current += dt; const t = clock.current * 0.04;
@@ -95,9 +99,11 @@ export function SystemScene({ game, systemId, centerBody = null, centerT = 1, sh
       const e = centerBody !== null ? pos.current.get(centerBody) : null;
       if (e) root.current.position.set(-e.x * (1 - centerT), -e.y * (1 - centerT), -e.z * (1 - centerT)); else root.current.position.set(0, 0, 0);
     }
+    if (root.current && showLabels) { root.current.updateMatrixWorld(); for (const b of bodies) { const v = pos.current.get(b.id); if (!v) continue; const lp = labelPos.get("b" + b.id) ?? new THREE.Vector3(); lp.set(v.x, bodyR(b) + (b.parent !== null ? 0.7 : 0.9), v.z); root.current.localToWorld(lp); labelPos.set("b" + b.id, lp); } }
+    for (const b of bodies) { if (b.type === "belt") continue; const g = groups.current.get(b.id); if (!g) continue; const w = bodyWorld.get(b.id) ?? new THREE.Vector3(); g.getWorldPosition(w); bodyWorld.set(b.id, w); }
     if (ring.current) { const v = selected !== null ? pos.current.get(selected) : null; ring.current.visible = !!v; if (v) { ring.current.position.copy(v); ring.current.rotation.z += dt; } }
   });
-  useEffect(() => () => { for (const b of bodies) labelPos.delete("b" + b.id); }, [systemId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { for (const b of bodies) { labelPos.delete("b" + b.id); bodyWorld.delete(b.id); } }, [systemId]); // eslint-disable-line react-hooks/exhaustive-deps
   const pick = (e: ThreeEvent<MouseEvent>, id: number | null) => {
     e.stopPropagation(); if (e.delta > 5) return; const st = useGame.getState();
     if (st.moveMode && st.selectedShips.length) { if (st.dispatch({ type: "moveShips", ships: st.selectedShips, sys: systemId, body: id })) { st.setMoveMode(false); st.say(id !== null ? `Course set for ${game.bodies[id].name}.` : "Ships will hold near the star."); } return; }
@@ -165,7 +171,15 @@ export function GalaxyScene({ game, showLabels = true }: { game: GameState; show
     return instanced(new THREE.ConeGeometry(0.5, 1, 4), new THREE.MeshBasicMaterial({ fog: false }), items, false);
   }, [game]);
   const gates = useMemo(() => instanced(new THREE.TorusGeometry(1.9, 0.12, 6, 20).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#b58cff" }), seen.filter(s => s.gate || (s.anomaly && s.explored)).map(s => ({ p: [s.x, 0.2, s.y], s: [1, 1, 1], c: s.gate ? "#b58cff" : "#7fe0ff" })), false), [key, game.systems.filter(s => s.gate).length]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (showLabels) for (const s of seen) if (s.explored || s.owner !== null || s.id === selected) labelPos.set("s" + s.id, new THREE.Vector3(s.x, 1.6, s.y)); return () => { for (const s of game.systems) labelPos.delete("s" + s.id); }; }, [key, selected, showLabels]); // eslint-disable-line react-hooks/exhaustive-deps
+  const gRoot = useRef<THREE.Group>(null);
+  useFrame(() => {
+    const g = gRoot.current; if (!g) return; g.updateMatrixWorld();
+    for (const s of seen) {
+      const w = starWorld.get(s.id) ?? new THREE.Vector3(); w.set(s.x, 0, s.y); g.localToWorld(w); starWorld.set(s.id, w);
+      if (showLabels && (s.explored || s.owner !== null || s.id === selected)) { const lp = labelPos.get("s" + s.id) ?? new THREE.Vector3(); lp.set(s.x, 1.6, s.y); g.localToWorld(lp); labelPos.set("s" + s.id, lp); } else labelPos.delete("s" + s.id);
+    }
+  });
+  useEffect(() => () => { for (const s of game.systems) { labelPos.delete("s" + s.id); starWorld.delete(s.id); } }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => disposeMesh(stars), [stars]);
   useEffect(() => () => disposeMesh(halos), [halos]);
   useEffect(() => () => disposeMesh(fleets), [fleets]);
@@ -182,7 +196,7 @@ export function GalaxyScene({ game, showLabels = true }: { game: GameState; show
   };
   const rift = game.crisis.active && game.crisis.civ !== null ? game.systems[game.civs[game.crisis.civ].home] : null;
   return (
-    <group>
+    <group ref={gRoot}>
       <primitive object={stars} onClick={(e: ThreeEvent<MouseEvent>) => pick(e, false)} onDoubleClick={(e: ThreeEvent<MouseEvent>) => pick(e, true)} />
       <primitive object={halos} /><primitive object={fleets} /><primitive object={gates} />
       <lineSegments geometry={lines[0]}><lineBasicMaterial color="#6f93c9" transparent opacity={game.research.known.includes("hyperspace") ? 0.5 : 0.16} depthWrite={false} /></lineSegments>
