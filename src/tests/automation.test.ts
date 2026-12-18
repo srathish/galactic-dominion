@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ERAS } from "../data/calendar";
+import { TECHS } from "../data/technologies";
 import { calendar } from "../engine/calendar/calendar";
 import { applyCommand } from "../engine/commands/commands";
 import { EVENTS } from "../engine/events/events";
@@ -189,5 +190,22 @@ describe("early calendar pacing", () => {
     const passed = ERAS.slice(0, -1).reduce((sum, era) => sum + era.turns, 0);
     expect(calendar(passed + 1, "standard").year).toBe(ERAS[ERAS.length - 1].from);
     expect(calendar(1 + ERAS.reduce((sum, era) => sum + era.turns, 0), "standard").year).toBe(ERAS[ERAS.length - 1].to);
+  });
+});
+
+describe("research goal", () => {
+  it("works through every prerequisite of a distant technology by itself, then stops", async () => {
+    const { researchPath } = await import("../engine/turns/turn");
+    const g = newGame(5), target = Object.values(TECHS).find(t => t.tier === 3 && !t.future && t.pre.length > 0 && researchPath(g, t.id).length >= 3)!;
+    const path = researchPath(g, target.id);
+    expect(applyCommand(g, { type: "setResearchGoal", tech: target.id })).toBeNull();
+    expect(path).toContain(g.research.current);
+    const order: string[] = [];
+    for (let t = 0; t < 400 && !g.research.known.includes(target.id); t++) { const before = g.research.known.length; applyCommand(g, { type: "endTurn" }); if (g.event) applyCommand(g, { type: "resolveEvent", choice: 0 }); if (g.research.known.length > before) order.push(g.research.known[g.research.known.length - 1]); }
+    expect(g.research.known).toContain(target.id);
+    expect([...order].sort()).toEqual([...path].sort());   // exactly the path, nothing else
+    for (const id of order) for (const p of TECHS[id].pre) if (path.includes(p)) expect(order.indexOf(p), `${p} before ${id}`).toBeLessThan(order.indexOf(id));
+    expect(g.research.goal).toBeNull();
+    expect(applyCommand(g, { type: "setResearchGoal", tech: target.id })).not.toBeNull();   // already researched
   });
 });

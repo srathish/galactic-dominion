@@ -207,3 +207,6 @@ select option{background:#0d1422;color:#e6ebf5}
 .hovertip small{display:block;color:var(--gold,#e2b24a);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:1px}
 .hovertip b{display:block;font-size:14px;margin-bottom:3px}
 .hovertip p{margin:2px 0 0;color:#c4cede}
+
+.tech-goal{margin:0 0 8px;padding:6px 9px;border:1px solid rgba(226,178,74,.5);border-radius:7px;background:rgba(226,178,74,.08);font-size:13px}
+.tech-goal .btn{margin-left:6px}

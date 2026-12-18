@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { TECH_LIST, TECHS, TRACKS, type TechDef, type Track } from "../data/technologies";
-import { techAvailable, techCost } from "../engine/turns/turn";
+import { researchPath, techAvailable, techCost } from "../engine/turns/turn";
 import { useGame } from "../state/store";
 
 const COL_W = 214, NODE_W = 178, NODE_H = 40, ROW_H = 50, LEFT = 196;
@@ -28,6 +28,8 @@ export function TechWeb() {
   const sel = picked ? TECHS[picked] : null, selState = sel ? state(sel) : null;
   // the first thing you can research right now on the way to a locked technology
   const stepTo = (id: string): string | null => { const seen = new Set<string>(), walk = (x: string): string | null => { if (seen.has(x) || known.has(x)) return null; seen.add(x); if (techAvailable(game, x)) return x; for (const p of TECHS[x].pre) { const r = walk(p); if (r) return r; } return null; }; return walk(id); };
+  const goal = game.research.goal ?? null, goalLeft = goal ? researchPath(game, goal) : [];
+  const path = sel ? researchPath(game, sel.id) : [], pathTurns = Math.max(1, Math.ceil((path.reduce((n, id) => n + techCost(game, id), 0) - game.research.progress) / Math.max(1, sci)));
   const next = sel && selState === "locked" ? stepTo(sel.id) : null, missing = sel ? sel.pre.filter(p => !known.has(p)).map(p => TECHS[p].name) : [];
   return (
     <div className="techweb">
@@ -54,10 +56,14 @@ export function TechWeb() {
         </svg>
       </div>
       <div className="tech-preview">
+        {goal && <p className="tech-goal">Goal: <b>{TECHS[goal].name}</b>, {goalLeft.length} {goalLeft.length === 1 ? "tech" : "techs"} to go{game.research.current ? `, now ${TECHS[game.research.current].name}` : ""}. <button className="btn tiny" onClick={() => { setPicked(goal); }}>Show</button> <button className="btn tiny" onClick={() => dispatch({ type: "setResearchGoal", tech: null })}>Clear goal</button></p>}
         {sel ? (<>
           <div><h3>{sel.name}</h3><p className="muted">{sel.track} · Tier {sel.tier}{sel.pre.length ? " · Needs " + sel.pre.map(p => TECHS[p].name).join(", ") : ""}</p><p>{sel.desc}</p>{selState === "locked" && <p className="neg">You still need: {missing.join(", ")}.{next ? ` The quickest first step is ${TECHS[next].name}.` : ""}</p>}</div>
           {selState === "locked" && next
-            ? <button className="btn gold" onClick={() => { dispatch({ type: "setResearch", tech: next }); setPicked(next); }}>Start with {TECHS[next].name}</button>
+            ? <div className="row">
+                <button className="btn gold" onClick={() => dispatch({ type: "setResearchGoal", tech: sel.id })} title="Research everything this needs, in order, then this">{game.research.goal === sel.id ? "Goal set" : `Research the whole path (${path.length} techs, about ${pathTurns} turns at today's science)`}</button>
+                <button className="btn" onClick={() => { dispatch({ type: "setResearch", tech: next }); setPicked(next); }}>Only {TECHS[next].name}</button>
+              </div>
             : <button className="btn gold" disabled={selState !== "open"} onClick={() => dispatch({ type: "setResearch", tech: sel.id })}>{selState === "known" ? "Already researched" : selState === "current" ? "Researching now" : selState === "locked" ? "Prerequisites missing" : `Research (${Math.max(1, Math.ceil(techCost(game, sel.id) / sci))} turns)`}</button>}
         </>) : <p className="muted">Select a technology to see what it does. Lines show what each one needs.</p>}
       </div>

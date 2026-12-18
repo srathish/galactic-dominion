@@ -1,8 +1,9 @@
+import { TECHS } from "../../data/technologies";
 import { SPEED_COST } from "../../data/calendar";
 import { DISTRICTS } from "../../data/districts";
 import { DEFENSES, EVOLUTIONS, GOVERNMENTS, HULLS, WEAPONS } from "../../data/space";
 import { districtAllowed, districtCost, empireMods, shipCost, syncPopulation, upgradeCost } from "../economy/economy";
-import { processTurn, techAvailable, completeQueueItem, enqueueUpgrade } from "../turns/turn";
+import { processTurn, advanceResearchGoal, researchPath, techAvailable, completeQueueItem, enqueueUpgrade } from "../turns/turn";
 import { colonize, colonyCapacity, designOf, knows, megaAllowed, note, orderMove, canColonize, establishOutpost } from "../space/space";
 import { diplomacyAction } from "../diplomacy/diplomacy";
 import { resolveEvent } from "../events/events";
@@ -42,7 +43,15 @@ export function refundFor(g: GameState, world: World, item: QueueItem, density =
 export function applyCommand(g: GameState, c: Command): string | null {
   const settlement = (world: number, id: number) => { const w = g.worlds[world]; return w && w.owner === 0 ? w.settlements[id] ?? null : null; };
   switch (c.type) {
-    case "setResearch": if (!techAvailable(g, c.tech)) return "That technology is not available yet."; g.research.current = c.tech; break;
+    case "setResearch": if (!techAvailable(g, c.tech)) return "That technology is not available yet."; g.research.current = c.tech; if (g.research.goal && !researchPath(g, g.research.goal).includes(c.tech)) g.research.goal = null; break;
+    case "setResearchGoal": {
+      if (c.tech === null) { g.research.goal = null; break; }
+      const t = TECHS[c.tech]; if (!t) return "No such technology."; if (g.research.known.includes(c.tech)) return "Already researched.";
+      if (researchPath(g, c.tech).some(id => TECHS[id].future)) return "That technology is a later milestone and cannot be researched yet.";
+      g.research.goal = c.tech;
+      // switch now unless the current research is already a step on the way
+      if (!g.research.current || !researchPath(g, c.tech).includes(g.research.current)) g.research.current = null;
+      advanceResearchGoal(g); break; }
     case "queueDistrict": {
       const w = g.worlds[c.world], s = settlement(c.world, c.settlement); if (!s) return "No such settlement."; if (s.queue.length >= MAX_QUEUE) return "The construction queue is full.";
       if (w.tiles[c.tile]?.owner !== s.id) return "That tile does not belong to this settlement.";

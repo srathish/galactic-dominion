@@ -17,6 +17,21 @@ import type { GameState, Settlement, Terrain, World } from "../types";
 
 export { note };
 export const techCost = (g: GameState, id: string) => Math.round(TECHS[id].cost * SPEED_COST[g.speed]);
+/** Every technology still needed to reach a goal, the goal included, in an order that respects prerequisites. */
+export function researchPath(g: GameState, goal: string): string[] {
+  const out: string[] = [], seen = new Set<string>(), known = new Set(g.research.known);
+  const walk = (id: string) => { if (seen.has(id) || known.has(id) || !TECHS[id]) return; seen.add(id); for (const p of TECHS[id].pre) walk(p); out.push(id); };
+  walk(goal); return out;
+}
+/** Next technology toward the research goal: the cheapest one that can be started now. Clears a goal that is reached or out of reach. */
+export function advanceResearchGoal(g: GameState): void {
+  const goal = g.research.goal; if (!goal) return;
+  if (g.research.known.includes(goal)) { g.research.goal = null; return; }
+  if (g.research.current) return;
+  const ready = researchPath(g, goal).filter(id => techAvailable(g, id)).sort((a, b) => techCost(g, a) - techCost(g, b) || a.localeCompare(b));
+  if (ready.length) g.research.current = ready[0];
+  else if (TECHS[goal]?.future) { g.research.goal = null; note(g, `${TECHS[goal].name} is a later milestone; the research goal was cleared.`, "info"); }
+}
 export const techAvailable = (g: GameState, id: string) => { const t = TECHS[id]; return !!t && !t.future && !g.research.known.includes(id) && t.pre.every(p => g.research.known.includes(p)); };
 const GREEN: Terrain[] = ["tundra", "plains", "grassland"];
 
@@ -70,7 +85,8 @@ export function processTurn(g: GameState): void {
   g.research.progress += eco.net.science;
   if (g.research.current) { const id = g.research.current, cost = techCost(g, id);
     if (g.research.progress >= cost) { g.research.progress -= cost; { const was = densityLevel(g.research.known); g.research.known.push(id); const now = densityLevel(g.research.known); if (now > was) note(g, `Your engineers can build ${DENSITY[now - 1].name.toLowerCase()}. Densify a city to house about ${Math.round((DENSITY[now - 1].mult / DENSITY[was - 1].mult - 1) * 100)}% more people on the same ground.`, "good"); } g.research.current = null; note(g, `Research complete: ${TECHS[id].name}. ${TECHS[id].desc}`, "good"); g.stats["tech:" + id] ??= g.turn;
-      if (TECHS[id].effect?.revealHidden) for (const w of g.worlds) for (const t of w.tiles) t.resourceHidden = false; ensureDefaultDesigns(g); } }
+      if (TECHS[id].effect?.revealHidden) for (const w of g.worlds) for (const t of w.tiles) t.resourceHidden = false; ensureDefaultDesigns(g);
+      if (g.research.goal) { const goal = g.research.goal; advanceResearchGoal(g); if (g.research.known.includes(goal)) note(g, `Research goal reached: ${TECHS[goal].name}.`, "good"); else if (g.research.current) note(g, `Toward ${TECHS[goal].name}: now researching ${TECHS[g.research.current].name} (${researchPath(g, goal).length} to go).`, "info"); } } }
   else g.research.progress = Math.min(g.research.progress, 150 + g.turn * 4);
 
   let minerals = g.stock.minerals;

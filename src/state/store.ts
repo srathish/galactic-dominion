@@ -35,7 +35,7 @@ interface Store {
 }
 let counter = 0, lastBlockedSay = 0;
 /** A tooltip: what something is and what it does. */
-export interface Tip { title: string; kind?: string; lines: string[] }
+export interface Tip { title: string; kind?: string; lines: string[]; /** set by a menu button rather than the 3D map */ ui?: boolean }
 
 export const useGame = create<Store>((set, get) => ({
   game: newGame(2026), scale: "surface", world: 0, system: 0, fade: 0, altitude: ALTITUDE_JUMP.surface, altitudeGoal: null, focusBody: null, focusSystem: null, tip: null,
