@@ -40,7 +40,7 @@ function ZoomLayer({ scale, mode, children }: { scale: number; mode: "world" | "
 interface RigProps { resetKey: string; start: THREE.Vector3; offset: [number, number, number]; halfW: number; halfH: number; resolve(tile: number): THREE.Vector3 | null; }
 /** One camera for every scale. The wheel changes altitude; distance follows a logarithmic curve. Pan and orbit stay free. */
 function CameraRig({ resetKey, start, offset, halfW, halfH, resolve }: RigProps) {
-  const { camera, gl } = useThree(), controls = useThree(s => s.controls) as unknown as Controls | null, focus = useGame(s => s.focus);
+  const { camera: cam, gl } = useThree(), camera = cam as THREE.PerspectiveCamera, controls = useThree(s => s.controls) as unknown as Controls | null, focus = useGame(s => s.focus);
   const keys = useRef(new Set<string>()), anim = useRef<{ to: THREE.Vector3; t: number } | null>(null), started = useRef("");
   useEffect(() => {
     const down = (e: KeyboardEvent) => { const tag = (e.target as HTMLElement)?.tagName; if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return; keys.current.add(e.key.toLowerCase()); };
@@ -117,14 +117,20 @@ function CameraRig({ resetKey, start, offset, halfW, halfH, resolve }: RigProps)
         camera.position.x += nx - controls.target.x; camera.position.z += nz - controls.target.z; controls.target.x = nx; controls.target.z = nz;
       }
     }
-  });
-  useFrame(() => {
-    if (!controls) return;
+    // Lock altitude after pan and orbit. This stays at the default priority: a positive useFrame
+    // priority tells R3F to skip its own gl.render, which left the canvas blank.
     off.copy(camera.position).sub(controls.target);
     if (off.lengthSq() < 1e-4) off.set(offset[0], offset[1], offset[2]);
-    off.setLength(altitudeDistance(useGame.getState().altitude));
+    const altitudeDist = altitudeDistance(useGame.getState().altitude);
+    off.setLength(altitudeDist);
     camera.position.copy(controls.target).add(off);
-  }, 1);
+    // Keep depth resolution tight at every altitude. A fixed near of 0.35 against a far of 4000
+    // wastes precision once the camera pulls back to the system and the galaxy.
+    const near = Math.max(0.08, altitudeDist / 800), far = Math.max(900, altitudeDist * 40);
+    if (Math.abs(camera.near - near) > near * 0.05 || Math.abs(camera.far - far) > far * 0.05) {
+      camera.near = near; camera.far = far; camera.updateProjectionMatrix();
+    }
+  });
   return <MapControls makeDefault enableZoom={false} enableDamping dampingFactor={0.14} minDistance={8} maxDistance={520} minPolarAngle={0.15} maxPolarAngle={1.25} zoomToCursor={false} screenSpacePanning={false}
     mouseButtons={{ LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.ROTATE }} touches={{ ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE }} />;
 }
@@ -191,14 +197,42 @@ function Universe({ low }: { low: boolean }) {
   );
 }
 
+/** Draws the scene when nothing else has this frame.
+ * R3F skips its own gl.render whenever any useFrame uses a positive priority — that is how
+ * EffectComposer takes over the loop. A priority hook that never draws (the altitude lock used to)
+ * leaves the canvas transparent, so the page background shows through and the map looks blank.
+ * This runs after the priority-0 updates and draws only if no post-process pass already did. */
+function PresentFrame() {
+  const seen = useRef(0), softened = useRef(false);
+  useFrame(({ gl, scene, camera }) => {
+    if (gl.info.render.frame !== seen.current) { seen.current = gl.info.render.frame; return; }
+    const draw = () => { gl.render(scene, camera); seen.current = gl.info.render.frame; };
+    try {
+      draw();
+    } catch (err) {
+      if (softened.current) { console.warn("WebGL present failed.", err); return; }
+      softened.current = true;
+      console.warn("WebGL present failed; drawing without shadows.", err);
+      gl.shadowMap.enabled = false;
+      try { draw(); } catch (err2) { console.warn("WebGL present failed.", err2); }
+    }
+  }, 1);
+  return null;
+}
+
 export function Scene() {
   const low = useGame(s => s.lowQuality);
   return (
-    <Canvas shadows="soft" dpr={low ? 1 : [1, 2]} camera={{ fov: 36, near: 0.35, far: 4000, position: [0, 20, 24] }}
-      gl={{ antialias: true, powerPreference: "high-performance" }}
-      onCreated={({ gl }) => { gl.toneMapping = THREE.ACESFilmicToneMapping; gl.toneMappingExposure = 1.05; }}>
+    <Canvas shadows={{ type: THREE.PCFShadowMap }} dpr={low ? 1 : [1, 2]} camera={{ fov: 36, near: 0.35, far: 4000, position: [0, 20, 24] }}
+      gl={{ antialias: true, powerPreference: "high-performance", failIfMajorPerformanceCaveat: false }}
+      onCreated={({ gl }) => {
+        gl.toneMapping = THREE.ACESFilmicToneMapping; gl.toneMappingExposure = 1.05;
+        const el = gl.domElement;
+        el.addEventListener("webglcontextlost", e => e.preventDefault());
+      }}>
       <Universe low={low} />
       <LabelProjector />
+      <PresentFrame />
     </Canvas>
   );
 }

@@ -20,7 +20,7 @@ button,input,select{font:inherit;color:inherit}
 .muted{color:var(--muted)} .pos{color:var(--good)} .neg{color:var(--bad)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 
-.topbar{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:8px 18px;padding:6px 12px;background:linear-gradient(180deg,rgba(9,14,25,.95),rgba(9,14,25,.78));border-bottom:1px solid var(--line);backdrop-filter:blur(8px);flex-wrap:wrap}
+.topbar{position:absolute;top:0;left:0;right:0;z-index:4;display:flex;align-items:center;gap:8px 18px;padding:6px 12px;background:linear-gradient(180deg,rgba(9,14,25,.95),rgba(9,14,25,.78));border-bottom:1px solid var(--line);backdrop-filter:blur(8px);flex-wrap:wrap}
 .emblem{display:flex;align-items:center;gap:8px;color:var(--gold)}
 .emblem div{display:grid;line-height:1.15}
 .emblem b{font-family:var(--cond);font-size:16px;letter-spacing:.06em;text-transform:uppercase;color:var(--text)}
@@ -35,7 +35,7 @@ button,input,select{font:inherit;color:inherit}
 .date b{font-family:var(--cond);font-size:20px;color:var(--gold2);letter-spacing:.04em}
 .date span{font-size:11px;color:var(--muted)}
 
-.sidemenu{position:absolute;top:64px;left:10px;display:grid;gap:6px}
+.sidemenu{position:absolute;top:64px;left:10px;z-index:4;display:grid;gap:6px}
 .icon-btn{width:36px;height:36px;display:grid;place-items:center;border-radius:8px;border:1px solid var(--line);background:var(--glass);cursor:pointer;color:var(--text);transition:border-color .15s,color .15s}
 .icon-btn:hover:not(:disabled),.icon-btn.on{border-color:var(--gold);color:var(--gold2)}
 .icon-btn:disabled{opacity:.35;cursor:not-allowed}
@@ -46,7 +46,7 @@ button,input,select{font:inherit;color:inherit}
 .panel h4{margin-top:10px;color:var(--muted)}
 .panel p{margin:4px 0}
 .panel hr{border:0;border-top:1px solid var(--line);margin:10px 0}
-.select{position:absolute;left:56px;bottom:10px;width:326px;max-height:calc(100% - 84px);overflow-y:auto}
+.select{position:absolute;left:56px;bottom:10px;z-index:4;width:326px;max-height:calc(100% - 84px);overflow-y:auto}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:0}
 .kv dt{color:var(--muted)} .kv dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 .keys dd{text-align:left}
@@ -70,7 +70,7 @@ button,input,select{font:inherit;color:inherit}
 .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--gold),var(--gold2))}
 .placing{border:1px dashed var(--gold);border-radius:8px;padding:8px}
 
-.dock{position:absolute;right:10px;bottom:10px;display:grid;gap:8px;justify-items:end;max-width:min(560px,calc(100% - 20px));pointer-events:none}
+.dock{position:absolute;right:10px;bottom:10px;z-index:4;display:grid;gap:8px;justify-items:end;max-width:min(560px,calc(100% - 20px));pointer-events:none}
 .dock>*{pointer-events:auto}
 .notes{display:grid;gap:4px;justify-items:end}
 .note{margin:0;padding:5px 10px;border-radius:7px;background:var(--glass);border:1px solid var(--line);font-size:13px;max-width:420px;animation:rise .35s ease-out}
@@ -92,7 +92,7 @@ button,input,select{font:inherit;color:inherit}
 .endturn b{font-family:var(--cond);font-size:22px;letter-spacing:.08em;text-transform:uppercase}
 .endturn span{font-size:11px;border:1px solid rgba(31,22,2,.4);border-radius:4px;padding:1px 6px}
 
-.labels{position:absolute;inset:0;overflow:hidden;pointer-events:none!important}
+.labels{position:absolute;inset:0;z-index:1;isolation:isolate;overflow:hidden;pointer-events:none!important}
 .city-label{position:absolute;left:0;top:0;pointer-events:auto;cursor:pointer;display:none;box-shadow:0 3px 10px rgba(0,0,0,.45);align-items:baseline;gap:7px;padding:3px 10px;border-radius:6px;background:linear-gradient(180deg,rgba(38,66,112,.95),rgba(22,40,74,.95));border:1px solid rgba(190,215,255,.7);white-space:nowrap;font-family:var(--cond);color:#e6ebf5}
 .city-label b{font-size:15px;letter-spacing:.05em;text-transform:uppercase;font-weight:600}
 .city-label span{font-size:12px;color:#f4d98c}
@@ -163,9 +163,9 @@ button,input,select{font:inherit;color:inherit}
 
 /* ---- added for space, diplomacy and later phases ---- */
 html.large body{font-size:16px} html.large .stat b{font-size:18px}
-.fade{position:absolute;inset:0;background:#02040a;pointer-events:none!important;animation:fadeout .7s ease-out forwards;z-index:2}
+.fade{position:absolute;inset:0;background:#02040a;pointer-events:none!important;opacity:0;animation:fadeout .7s ease-out forwards;z-index:2}
 @keyframes fadeout{from{opacity:1}to{opacity:0}}
-.scalebar{position:absolute;top:64px;left:50%;transform:translateX(-50%);display:flex;gap:6px;align-items:center;padding:5px 10px;background:var(--glass);border:1px solid var(--line);border-radius:999px;color:var(--muted);white-space:nowrap}
+.scalebar{position:absolute;top:64px;left:50%;z-index:4;transform:translateX(-50%);display:flex;gap:6px;align-items:center;padding:5px 10px;background:var(--glass);border:1px solid var(--line);border-radius:999px;color:var(--muted);white-space:nowrap}
 .scalebar .chip{padding:3px 12px;font-size:13px} select.chip{appearance:none;background:rgba(255,255,255,.05)}
 select,input[type=text]{background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:7px;padding:5px 9px;max-width:100%}
 select option{background:#0d1422;color:#e6ebf5}
