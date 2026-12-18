@@ -1,9 +1,10 @@
 import { create } from "zustand";
 import { applyCommand } from "../engine/commands/commands";
 import { newGame, type GameOptions } from "../engine/simulation";
-import { fromSave, isRecoverySave, toSave } from "../engine/persistence/save";
+import { isRecoverySave } from "../engine/persistence/save";
 import type { Command, DistrictId, GameState } from "../engine/types";
-import { idbGet, idbSet } from "./db";
+import { idbGet } from "./db";
+import { listSaves, newSaveId, readSave, writeSave, type SaveMeta } from "./saves";
 import { explorationReach, updateSensors } from "../engine/space/space";
 import { ALTITUDE_JUMP, GALAXY_SWITCH, SURFACE_SWITCH, scaleForAltitude, zoomCeiling } from "../rendering/zoom";
 import { makeScenario } from "../engine/simulation/scenario";
@@ -23,6 +24,11 @@ interface Store {
   focusSystem: number | null; setFocusSystem(id: number | null): void;
   selectedTile: number | null; hoverTile: number | null; selectedBody: number | null; selectedSystem: number | null; selectedShips: number[]; moveMode: boolean;
   panel: Panel; placing: DistrictId | null; layer: Layer; focus: Focus | null; cityTab: "districts" | "ships" | "governor";
+  /** title: the main menu over the map; game: playing. loading: a message shown while a game is prepared. */
+  screen: "title" | "game"; loading: string | null; currentSave: { id: string; name: string } | null;
+  toTitle(): void; play(): void;
+  beginNew(seed: number, opts?: GameOptions): Promise<void>; beginScenario(kind: string): Promise<void>; openGame(g: GameState, save?: { id: string; name: string } | null): Promise<void>;
+  saveAs(name: string, id?: string): Promise<SaveMeta | null>; loadSlot(id: string): Promise<boolean>;
   toast: { text: string; n: number } | null; lowQuality: boolean; largeText: boolean; savedAt: string | null; seenVictories: number; launchFx: number; recoverySave: boolean;
   dispatch(c: Command): boolean;
   goTo(scale: Scale, id?: number): void;
@@ -37,13 +43,18 @@ let counter = 0, lastBlockedSay = 0;
 /** A tooltip: what something is and what it does. */
 export interface Tip { title: string; kind?: string; lines: string[]; /** set by a menu button rather than the 3D map */ ui?: boolean }
 
+/** Shows the loading screen, lets it paint, does the heavy work, then gives the map a moment to build before fading out. */
+async function withLoading(set: (p: Partial<Store>) => void, text: string, work: () => void) {
+  set({ loading: text }); await new Promise(r => setTimeout(r, 60));
+  try { work(); } finally { await new Promise(r => setTimeout(r, 700)); set({ loading: null }); }
+}
 export const useGame = create<Store>((set, get) => ({
   game: newGame(2026), scale: "surface", world: 0, system: 0, fade: 0, altitude: ALTITUDE_JUMP.surface, altitudeGoal: null, focusBody: null, focusSystem: null, tip: null,
   setTip: t => { const cur = get().tip; if (cur === t || (cur && t && cur.title === t.title && cur.lines.join() === t.lines.join())) return; set({ tip: t }); },
   setFocusSystem: id => { if (get().focusSystem !== id) set({ focusSystem: id }); },
   setFocusBody: id => { if (get().focusBody !== id) set({ focusBody: id }); },
   selectedTile: null, hoverTile: null, selectedBody: null, selectedSystem: null, selectedShips: [], moveMode: false,
-  panel: null, placing: null, layer: "none", focus: null, cityTab: "districts", toast: null, lowQuality: false, largeText: false, savedAt: null, seenVictories: 0, launchFx: 0, recoverySave: false,
+  screen: "title", loading: null, currentSave: null, panel: null, placing: null, layer: "none", focus: null, cityTab: "districts", toast: null, lowQuality: false, largeText: false, savedAt: null, seenVictories: 0, launchFx: 0, recoverySave: false,
   dispatch(c) {
     const before = get().game, next = structuredClone(before), err = applyCommand(next, c);
     if (err) { get().say(err); sfx("error"); return false; }
@@ -111,15 +122,36 @@ export const useGame = create<Store>((set, get) => ({
   async save(slot = "manual", snapshot) {
     const game = snapshot ?? get().game;
     // Losing Earth used to overwrite the only autosave with the defeated turn, so "Load the autosave" reopened the defeat screen.
-    if (slot === "autosave" && game.defeated) { set({ recoverySave: isRecoverySave(await idbGet("autosave")) }); return; }
-    const now = new Date().toISOString(), ok = await idbSet(slot, toSave(game, now));
-    if (slot === "manual") get().say(ok ? "Game saved." : "Could not save in this browser.");
-    if (ok) set({ savedAt: now, ...(slot === "autosave" ? { recoverySave: true } : {}) });
+    if (slot === "autosave" && game.defeated) { set({ recoverySave: isRecoverySave(await idbGet("slot:autosave")) }); return; }
+    if (slot === "autosave") { const m = await writeSave(game, "autosave", "Autosave"); if (m) set({ savedAt: m.savedAt, recoverySave: true }); return; }
+    // a quick save goes into the slot this game was last saved to or loaded from, or a new one
+    const cur = get().currentSave; await get().saveAs(cur?.name ?? `${game.civs[0]?.name ?? "Game"}, turn ${game.turn}`, cur?.id);
+  },
+  async saveAs(name, id) {
+    const g = get().game, slot = id ?? newSaveId(), m = await writeSave(g, slot, name.trim() || `Turn ${g.turn}`);
+    if (!m) { get().say("Could not save in this browser. Use Download save file instead."); return null; }
+    set({ savedAt: m.savedAt, currentSave: { id: m.id, name: m.name } }); get().say(`Saved: ${m.name}.`); return m;
   },
   async load(slot = "manual") {
-    const raw = (await idbGet(slot)) ?? (slot === "manual" ? await idbGet("autosave") : null), g = fromSave(raw);
-    if (!g) { get().say("No saved game found, or it comes from an older version."); return false; }
-    updateSensors(g);
-    set({ game: g, scale: "surface", world: 0, system: 0, altitude: ALTITUDE_JUMP.surface, altitudeGoal: null, fade: ++counter, selectedTile: null, selectedBody: null, selectedSystem: null, selectedShips: [], placing: null, seenVictories: g.victories.length }); get().say(`Loaded turn ${g.turn}.`); return true;
-  }
+    if (slot === "manual") { const latest = (await listSaves()).find(m => !m.auto); if (!latest) { get().say("No saved game found."); return false; } slot = latest.id; }
+    return get().loadSlot(slot);
+  },
+  async loadSlot(id) {
+    await listSaves(); // picks up saves made before save slots existed
+    const g = await readSave(id);
+    if (!g) { get().say("That save could not be read, or it comes from an older version."); return false; }
+    const meta = (await listSaves()).find(m => m.id === id);
+    await get().openGame(g, id === "autosave" ? null : { id, name: meta?.name ?? "Saved game" }); return true;
+  },
+  async openGame(g, save = null) {
+    await withLoading(set, `Loading turn ${g.turn}`, () => {
+      updateSensors(g);
+      set({ game: g, screen: "game", currentSave: save, scale: "surface", world: 0, system: 0, altitude: ALTITUDE_JUMP.surface, altitudeGoal: null, fade: ++counter, selectedTile: null, selectedBody: null, selectedSystem: null, selectedShips: [], placing: null, panel: null, seenVictories: g.victories.length });
+    });
+    get().say(`Loaded turn ${g.turn}.`);
+  },
+  async beginNew(seed, opts) { await withLoading(set, "Forming the galaxy", () => { get().startNew(seed, opts); set({ screen: "game", currentSave: null }); }); },
+  async beginScenario(kind) { await withLoading(set, "Playing the early centuries for you", () => { get().startScenario(kind); set({ screen: "game", currentSave: null }); }); },
+  toTitle: () => set({ screen: "title", panel: null, placing: null, moveMode: false }),
+  play: () => set({ screen: "game" })
 }));

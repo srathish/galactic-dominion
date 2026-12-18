@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { LoadingScreen, TitleScreen } from "./Menus";
 import { ShipsDrawer } from "./ShipsDrawer";
 import { buttonTip, districtTip, shipTip, tileTip } from "../rendering/tips";
 import { idleColonyShips } from "./ColonyFleet";
@@ -272,7 +273,10 @@ export function HUD() {
   const game = useGame(s => s.game), toast = useGame(s => s.toast), scale = useGame(s => s.scale), fade = useGame(s => s.fade), large = useGame(s => s.largeText), moveMode = useGame(s => s.moveMode), launch = useGame(s => s.launchFx);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName; if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return; const st = useGame.getState();
+      const st = useGame.getState();
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (st.screen === "game" && !st.loading) void st.save(); return; }
+      const tag = (e.target as HTMLElement)?.tagName; if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (st.screen !== "game" || st.loading) return;
       if (e.code === "Space") { e.preventDefault(); if (!st.panel && !st.game.event) st.dispatch({ type: "endTurn" }); }
       else if (e.key === "Escape") { if (st.placing) st.setPlacing(null); else if (st.moveMode) st.setMoveMode(false); else if (st.panel) st.setPanel(null); else if (st.selectedTile !== null) st.select(null); else if (st.scale === "surface") st.goTo("system"); else if (st.scale === "system") st.goTo("galaxy"); }
       else if (e.key.toLowerCase() === "r" && !e.metaKey && !e.ctrlKey) st.setPanel("research");
@@ -282,6 +286,8 @@ export function HUD() {
     addEventListener("keydown", onKey); return () => removeEventListener("keydown", onKey);
   }, []);
   useEffect(() => { document.documentElement.classList.toggle("large", large); }, [large]);
+  const screen = useGame(s => s.screen);
+  if (screen === "title") return <div className="hud"><TitleScreen /><LoadingScreen />{toast && <div className="toast" key={toast.n} role="status">{toast.text}</div>}</div>;
   return (
     <div className="hud">
       <div className="fade" key={"f" + fade} /><Labels game={game} /><HoverTip />
@@ -290,7 +296,7 @@ export function HUD() {
       <TurnDock game={game} /><Panels game={game} /><ShipsDrawer game={game} /><EventModal game={game} /><VictoryModal game={game} />
       {moveMode && <div className="banner" role="status">Choose a destination: click a {scale === "galaxy" ? "star" : "world, or zoom out and click another star"}. Escape cancels.</div>}
       {launch > 0 && game.stats.launchTurn === game.turn - 1 && game.stats.firstLaunch === game.stats.launchTurn && <div className="banner gold" key={"l" + launch} role="status">Liftoff. Humanity's first mission from the new spaceport is on its way.</div>}
-      {toast && <div className="toast" key={toast.n} role="status">{toast.text}</div>}
+      {toast && <div className="toast" key={toast.n} role="status">{toast.text}</div>}<LoadingScreen />
     </div>
   );
 }
