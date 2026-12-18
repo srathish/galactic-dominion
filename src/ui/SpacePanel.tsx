@@ -3,13 +3,14 @@ import { BODY, DISCOVERIES, HULLS, MEGAS, STAR } from "../data/space";
 import { awaitingDeparture, megaPrice, canColonize, colonyCapacity, designOf, findRoute, megaAllowed, shipStats, sysDist, knows } from "../engine/space/space";
 import type { GameState, Ship } from "../engine/types";
 import { Dot } from "./common";
+import { RANK_NAMES } from "../data/combat";
 import { AttackBox } from "./Orders";
 import { armDrag } from "../rendering/ShipDrag";
 
 function ShipRow({ game, ship }: { game: GameState; ship: Ship }) {
   const picked = useGame(s => s.selectedShips), st = useGame.getState(), stats = shipStats(game, ship), on = picked.includes(ship.id);
   const left = ship.eta + ship.route.slice(1).reduce((a, h) => a + h.turns, 0), where = ship.transit ? `${awaitingDeparture(ship) ? "leaving for" : "flying to"} ${ship.destBody !== null ? game.bodies[ship.destBody].name + ", " : ""}${game.systems[ship.route[ship.route.length - 1]?.sys ?? ship.sys].name}, ${left} turn${left === 1 ? "" : "s"}` : ship.destBody !== null ? `flying to ${game.bodies[ship.destBody].name}, ${ship.inSysEta} turn${ship.inSysEta === 1 ? "" : "s"}` : ship.body !== null ? `at ${game.bodies[ship.body].name}` : `in ${game.systems[ship.sys].name}`;
-  return <div className={"shiprow" + (on ? " on" : "")}><label onPointerDown={e => { if (e.button === 0 && !(ship.transit && !awaitingDeparture(ship))) armDrag(on ? picked : [ship.id], e.clientX, e.clientY); }}><input type="checkbox" checked={on} disabled={ship.transit && !awaitingDeparture(ship)} onChange={() => st.selectShips(on ? picked.filter(i => i !== ship.id) : [...picked, ship.id])} /><span><b>{stats.name}</b><small>{where} · hull {ship.hp} of {stats.maxHp}{stats.atk > 0 ? ` · attack ${stats.atk.toFixed(0)}` : ""}</small></span></label><button type="button" className={"chip" + (ship.auto ? " on" : "")} aria-pressed={!!ship.auto} aria-label={`${ship.auto ? "Stop automating" : "Automate"} ${stats.name}`} onClick={() => st.dispatch({ type: "autoShip", ships: [ship.id], on: !ship.auto })}>Auto</button></div>;
+  return <div className={"shiprow" + (on ? " on" : "")}><label onPointerDown={e => { if (e.button === 0 && !(ship.transit && !awaitingDeparture(ship))) armDrag(on ? picked : [ship.id], e.clientX, e.clientY); }}><input type="checkbox" checked={on} disabled={ship.transit && !awaitingDeparture(ship)} onChange={() => st.selectShips(on ? picked.filter(i => i !== ship.id) : [...picked, ship.id])} /><span><b>{stats.name}</b><small>{where} · {ship.hp}/{stats.maxHp} HP{stats.atk > 0 ? ` · strength ${Math.round(stats.atk)}` : ""}{stats.rank ? ` · ${RANK_NAMES[stats.rank]}` : ""}</small></span></label><button type="button" className={"chip" + (ship.auto ? " on" : "")} aria-pressed={!!ship.auto} aria-label={`${ship.auto ? "Stop automating" : "Automate"} ${stats.name}`} onClick={() => st.dispatch({ type: "autoShip", ships: [ship.id], on: !ship.auto })}>Auto</button></div>;
 }
 /** Selection panel for the solar system and galaxy views: worlds, ships, orders, outposts, gates and megastructures. */
 export function SpacePanel({ game }: { game: GameState }) {

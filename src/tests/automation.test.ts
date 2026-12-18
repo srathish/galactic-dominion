@@ -287,11 +287,11 @@ describe("combat with odds", () => {
     foe.status = "war"; foe.contact = true; foe.tech = 1; hull(g, "frigate", "kinetic");
     return { g, foe, sys };
   };
-  it("military research raises your attack as well as your hull", () => {
+  it("military research raises your strength when firing and defending; HP stays 100", () => {
     const { g } = setup(21), before = shipStats(g, { civ: 0, design: "frigate" });
     learn(g, "orbitalDefense", "railguns", "guidedMissiles", "laserWeapons");
     const after = shipStats(g, { civ: 0, design: "frigate" });
-    expect(after.atk).toBeGreaterThan(before.atk * 1.3); expect(after.maxHp).toBeGreaterThan(before.maxHp * 1.3);
+    expect(after.atk).toBeGreaterThan(before.atk * 1.2); expect(after.strength).toBeGreaterThan(before.strength * 1.2); expect(after.maxHp).toBe(100);
   });
   it("an even fight usually ends with ships lost, and the result is not fixed", () => {
     let decided = 0, aWins = 0, bWins = 0, losses = 0;
@@ -311,5 +311,21 @@ describe("combat with odds", () => {
     repairShips(g);
     expect(out.hp).toBeGreaterThan(max / 2); expect(mine.hp - max / 2).toBeGreaterThan(out.hp - max / 2);
     out.fought = g.turn; const before = out.hp; repairShips(g); expect(out.hp).toBe(before);
+  });
+});
+
+describe("civ-style combat", () => {
+  it("a strength lead is decisive, following the fourth-power ratio", async () => {
+    const { expectedDamage, ratioMultiplier } = await import("../data/combat");
+    expect(Math.round(expectedDamage(10, 10))).toBe(30);
+    expect(ratioMultiplier(20, 10)).toBeGreaterThan(1.7); expect(Math.round(expectedDamage(10, 20))).toBeLessThan(18);
+    expect(expectedDamage(30, 10)).toBeGreaterThan(85);
+  });
+  it("ships gain experience and rank up", () => {
+    const g = newGame(41), foe = g.civs.find(c => !c.human && !c.dormant)!, sys = g.systems.find(s => s.owner === null && s.id !== 0)!.id;
+    foe.status = "war"; foe.contact = true; foe.tech = 1; hull(g, "cruiser", "laser"); hull(g, "corvette", "kinetic");
+    const vet = spawnShip(g, 0, "cruiser", sys, null); spawnShip(g, foe.id, "corvette", sys, null); spawnShip(g, foe.id, "corvette", sys, null);
+    battle(g, sys, 0, foe.id);
+    expect(vet.xp).toBeGreaterThanOrEqual(10); expect(shipStats(g, vet).rank).toBeGreaterThanOrEqual(1);
   });
 });

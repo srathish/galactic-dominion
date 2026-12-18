@@ -16,10 +16,10 @@ export function Outlook({ game, sys, foe, ships }: { game: GameState; sys: numbe
   const o = attackOutlook(g, sys, foe), [label, tone] = FORECAST[o.forecast];
   return (
     <div className="outlook">
-      <div className={"forecast " + tone}>{label}</div>
+      <div className={"forecast " + tone}>{label}{o.my.armed > 0 && <small> · {Math.round(o.odds.aWin * 100)}% to win within 3 turns</small>}</div>
       <div className="sides">
-        <div><b>You</b><span>{o.my.armed} warship{o.my.armed === 1 ? "" : "s"}{o.my.ships > o.my.armed ? ` (+${o.my.ships - o.my.armed} unarmed)` : ""}</span><span>Attack {o.my.atk} · Hull {o.my.hp}</span></div>
-        <div><b><Dot color={game.civs[foe].color} />{game.civs[foe].name}</b><span>{o.their.ships} ship{o.their.ships === 1 ? "" : "s"}, {o.their.stations} defence station{o.their.stations === 1 ? "" : "s"}</span><span>Attack {o.their.atk} · Hull {o.their.hp}</span></div>
+        <div><b>You</b><span>{o.my.armed} warship{o.my.armed === 1 ? "" : "s"}{o.my.ships > o.my.armed ? ` (+${o.my.ships - o.my.armed} unarmed)` : ""}</span><span>Strength {o.my.atk} firing, {o.my.def} defending</span><span>{o.my.hp} HP · lose about {o.odds.aLost.toFixed(1)}</span></div>
+        <div><b><Dot color={game.civs[foe].color} />{game.civs[foe].name}</b><span>{o.their.ships} ship{o.their.ships === 1 ? "" : "s"}, {o.their.stations} station{o.their.stations === 1 ? "" : "s"}</span><span>Strength {o.their.atk} firing, {o.their.def} defending</span><span>{o.their.hp} HP · lose about {o.odds.bLost.toFixed(1)}</span></div>
       </div>
       {o.siege > 0 ? <p className="good">Siege under way: the system falls in {o.siegeNeed - o.siege} more turn{o.siegeNeed - o.siege === 1 ? "" : "s"} if you hold it.</p>
         : <p className="muted">Fighting happens at the end of each turn. Once nothing armed of theirs is left, a {o.siegeNeed}-turn siege takes the whole system.</p>}

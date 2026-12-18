@@ -3,12 +3,14 @@
 import { newGame } from "../../src/engine/simulation";
 import { spawnShip, shipStats, militaryLevel } from "../../src/engine/space/space";
 export { militaryLevel };
-import { battle, forces, type BattleLog } from "../../src/engine/combat/combat";
+import { battle, forces, simulateOdds, attackStrength, type BattleLog, type Unit } from "../../src/engine/combat/combat";
+import { XP, RANK_NAMES, expectedDamage } from "../../src/data/combat";
+export { RANK_NAMES };
 import { HULLS } from "../../src/data/space";
 import { TECH_LIST } from "../../src/data/technologies";
 import type { GameState } from "../../src/engine/types";
 
-export interface Group { id: number; hull: string; weapon: string | null; defense: string | null; count: number; }
+export interface Group { id: number; hull: string; weapon: string | null; defense: string | null; count: number; rank?: number; }
 export interface Setup {
   attacker: Group[]; defender: Group[];
   /** the defender is a rival empire; its technology level (1 to 6) scales its ships and stations, as in the game */
@@ -40,19 +42,19 @@ export function stage(s: Setup): GameState {
   if (s.playerHullTech !== "none") g.research.known.push(s.playerHullTech);
   for (const [civ, groups] of [[0, s.attacker], [FOE, s.defender]] as const) for (const gr of groups) {
     const id = designId(gr); if (!g.designs.some(d => d.id === id)) g.designs.push({ id, name: HULLS[gr.hull].name, hull: gr.hull, weapon: gr.weapon, defense: gr.defense, engine: 1 });
-    for (let i = 0; i < gr.count; i++) spawnShip(g, civ, id, SYS, null);
+    for (let i = 0; i < gr.count; i++) { const sh = spawnShip(g, civ, id, SYS, null); sh.xp = gr.rank ? XP.ranks[gr.rank - 1] : 0; }
   }
   return g;
 }
-export interface Fight { retreated: number; hits: number; shots: number; crits: number; log: BattleLog; winner: "attacker" | "defender" | "draw" | "none"; rounds: number; aLost: number; bLost: number; aHp: number; bHp: number; aHp0: number; bHp0: number; }
+export interface Fight { retreated: number; shots: number; kills: number; log: BattleLog; winner: "attacker" | "defender" | "draw" | "none"; rounds: number; aLost: number; bLost: number; aHp: number; bHp: number; aHp0: number; bHp0: number; }
 export function fight(s: Setup): Fight {
   const g = stage(s), log = { a: [], b: [], shots: [], hpAfterRound: [] } as BattleLog;
   const r = battle(g, SYS, 0, FOE, log);
   const sum = (u: { hp: number }[]) => u.reduce((t, x) => t + Math.max(0, x.hp), 0);
-  if (!r) return { retreated: 0, hits: 0, shots: 0, crits: 0, log, winner: "none", rounds: 0, aLost: 0, bLost: 0, aHp: sum(log.a), bHp: sum(log.b), aHp0: sum(log.a), bHp0: sum(log.b) };
+  if (!r) return { retreated: 0, shots: 0, kills: 0, log, winner: "none", rounds: 0, aLost: 0, bLost: 0, aHp: sum(log.a), bHp: sum(log.b), aHp0: sum(log.a), bHp0: sum(log.b) };
   const last = r.rounds.at(-1)!;
   const end = log.hpAfterRound.at(-1); const lost = (k: "a" | "b") => end ? end[k].filter(h => h <= 0).length : 0; // ships and stations destroyed
-  return { retreated: r.retreated ?? 0, hits: log.shots.filter(x => x.hit).length, shots: log.shots.length, crits: log.shots.filter(x => x.crit).length, log, winner: r.winner === 0 ? "attacker" : r.winner === FOE ? "defender" : "draw", rounds: r.rounds.length, aLost: lost("a"), bLost: lost("b"), aHp: last.aHp, bHp: last.bHp, aHp0: sum(log.a), bHp0: sum(log.b) };
+  return { retreated: r.retreated ?? 0, shots: log.shots.length, kills: log.shots.filter(x => x.kill).length, log, winner: r.winner === 0 ? "attacker" : r.winner === FOE ? "defender" : "draw", rounds: r.rounds.length, aLost: lost("a"), bLost: lost("b"), aHp: last.aHp, bHp: last.bHp, aHp0: sum(log.a), bHp0: sum(log.b) };
 }
 /** Plays the same battle many times with different luck. */
 export function odds(s: Setup, runs = 500) {
@@ -62,6 +64,19 @@ export function odds(s: Setup, runs = 500) {
 }
 /** Each side's units as the game sees them: name, hull, attack, weapon and defence. */
 export function roster(s: Setup) {
-  const g = stage(s), describe = (civ: number) => forces(g, civ, SYS).map(u => ({ name: u.ship ? shipStats(g, u.ship).name : "Defence station", station: !u.ship, hp: Math.round(u.hp), atk: Math.round(u.atk * 10) / 10, weapon: u.weapon, defense: u.defense }));
+  const g = stage(s), describe = (civ: number) => forces(g, civ, SYS).map(u => ({ name: u.ship ? shipStats(g, u.ship).name : "Defence station", station: !u.ship, hp: Math.round(u.hp), atk: Math.round(u.atk * 10) / 10, def: Math.round(u.def * 10) / 10, rank: u.ship ? shipStats(g, u.ship).rank : 0, weapon: u.weapon, defense: u.defense }));
   return { a: describe(0), b: describe(FOE) };
+}
+/** The chance to win within three turns, using the game's preview simulation. */
+export function threeTurnOdds(s: Setup) { const g = stage(s); return simulateOdds(forces(g, 0, SYS), forces(g, FOE, SYS), 400); }
+/** Civ-style preview: for each kind of unit on each side against each kind on the other, the strengths and the expected damage both ways. */
+export function matchups(s: Setup) {
+  const g = stage(s), A = forces(g, 0, SYS), B = forces(g, FOE, SYS), name = (u: Unit) => (u.ship ? shipStats(g, u.ship).name : "Station");
+  const uniq = (u: Unit[]) => [...new Map(u.map(x => [`${name(x)}|${x.weapon}|${x.defense}|${x.xp}`, x])).values()];
+  const rows: { a: string; b: string; aAtk: number; bDef: number; dealt: number; bAtk: number; aDef: number; taken: number }[] = [];
+  for (const a of uniq(A)) for (const b of uniq(B)) {
+    const aAtk = attackStrength(a, b), bAtk = attackStrength(b, a);
+    rows.push({ a: name(a), b: name(b), aAtk: Math.round(aAtk), bDef: Math.round(b.def), dealt: a.atk > 0 ? Math.round(expectedDamage(aAtk, b.def)) : 0, bAtk: Math.round(bAtk), aDef: Math.round(a.def), taken: b.atk > 0 ? Math.round(expectedDamage(bAtk, a.def)) : 0 });
+  }
+  return rows.slice(0, 12);
 }

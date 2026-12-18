@@ -1,6 +1,7 @@
 import { BODY, DEFENSES, DISCOVERIES, HULLS, MEGAS, WEAPONS } from "../../data/space";
 import { TECH_LIST, TECHS } from "../../data/technologies";
 import { hash2 } from "../rng";
+import { COMBAT_RULES, DEFENSE_BONUS, HULL_STRENGTH, WEAPON_BONUS, rankOf } from "../../data/combat";
 import { addSettlement, makeSurface } from "../generation/world";
 import { empireMods } from "../economy/economy";
 import type { Body, GameState, Hop, Note, Ship, ShipDesign, StarSystem, WorldKind } from "../types";
@@ -49,18 +50,23 @@ export function designOf(g: GameState, id: string): ShipDesign {
   if (id.startsWith("ai:")) { const hull = id.slice(3); return { id, name: HULLS[hull].name, hull, weapon: hull === "corvette" ? "kinetic" : hull === "frigate" ? "missiles" : hull === "destroyer" ? "laser" : "plasma", defense: hull === "cruiser" || hull === "battleship" ? "shields" : "armor", engine: 1 }; }
   return g.designs.find(d => d.id === id) ?? { id, name: "Unknown", hull: "probe", weapon: null, defense: null, engine: 1 };
 }
-export interface ShipStats { name: string; hull: string; role: string; maxHp: number; atk: number; weapon: string | null; defense: string | null; }
+/** A ship's combat numbers. strength is its Combat Strength when defending; atk its strength when firing (0 if it cannot fight). */
+export interface ShipStats { name: string; hull: string; role: string; maxHp: number; atk: number; strength: number; rank: number; weapon: string | null; defense: string | null; }
 /** How advanced a civilization's arms are, from 1 to 6. A rival's comes from its technology; yours from the Military research you know (+0.5 each). */
 export function militaryLevel(g: GameState, civ: number): number {
   if (civ !== 0) return g.civs[civ]?.tech ?? 1;
   return Math.min(6, 1 + 0.5 * g.research.known.filter(t => TECHS[t]?.track === "Military").length);
 }
-/** Military level scales both attack and hull, the same way for everyone. */
-export const militaryFactor = (level: number) => 0.7 + level * 0.45;
-export function shipStats(g: GameState, ship: { civ: number; design: string }): ShipStats {
-  const d = designOf(g, ship.design), hull = HULLS[d.hull], def = d.defense ? DEFENSES[d.defense] : null, wpn = d.weapon ? WEAPONS[d.weapon] : null;
-  const level = militaryFactor(militaryLevel(g, ship.civ)), plating = ship.civ === 0 ? (knows(g, "neutronium") ? 1.3 : knows(g, "nanotechnology") ? 1.15 : 1) : 1;
-  return { name: d.name, hull: d.hull, role: hull.role, maxHp: Math.round(hull.hp * (def?.hp ?? 1) * level * plating), atk: hull.atk * (wpn?.dmg ?? (hull.atk ? 0.8 : 0)) * level, weapon: d.weapon, defense: d.defense };
+/** Arms technology as a strength multiplier: +12% per level above 1, the same rule for everyone. */
+export const militaryFactor = (level: number) => 1 + (COMBAT_RULES.armsPerLevel / 100) * (level - 1);
+export function shipStats(g: GameState, ship: { civ: number; design: string; xp?: number }): ShipStats {
+  const d = designOf(g, ship.design), hull = HULLS[d.hull], rank = rankOf(ship.xp);
+  // Civ-style: bonuses are percentages that add together, then multiply the hull's base strength
+  const pct = (COMBAT_RULES.armsPerLevel * (militaryLevel(g, ship.civ) - 1)) + COMBAT_RULES.rankBonus * rank + (ship.civ === 0 ? (knows(g, "neutronium") ? 20 : knows(g, "nanotechnology") ? 10 : 0) : 0);
+  const base = (HULL_STRENGTH[d.hull] ?? 5) * (1 + pct / 100), armed = hull.atk > 0;
+  return { name: d.name, hull: d.hull, role: hull.role, maxHp: COMBAT_RULES.hp, rank,
+    atk: armed ? base * (1 + (WEAPON_BONUS[d.weapon ?? "none"] ?? 0) / 100) : 0,
+    strength: base * (1 + (DEFENSE_BONUS[d.defense ?? "none"] ?? 0) / 100), weapon: d.weapon, defense: d.defense };
 }
 export function fleetPower(g: GameState, civ: number, sys: number | null = null): number { let p = 0; for (const s of g.ships) if (s.civ === civ && (sys === null || (s.sys === sys && !s.transit))) { const st = shipStats(g, s); p += st.atk * 4 + s.hp * 0.25; } return p; }
 export function spawnShip(g: GameState, civ: number, design: string, sys: number, body: number | null): Ship {

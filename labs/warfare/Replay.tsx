@@ -2,6 +2,8 @@
 // shields flaring, hull bars falling round by round, and explosions when a unit dies.
 import { useEffect, useRef } from "react";
 import type { BattleLog, Shot } from "../../src/engine/combat/combat";
+import { rankOf } from "../../src/data/combat";
+const rankOfXp = (xp?: number) => rankOf(xp);
 
 const WEAPON_LOOK: Record<string, { color: string; kind: "tracer" | "missile" | "beam" | "bolt" | "pulse"; speed: number }> = {
   kinetic: { color: "#ffe08a", kind: "tracer", speed: 1.8 }, missiles: { color: "#ff9a4a", kind: "missile", speed: 0.8 },
@@ -35,12 +37,14 @@ export function Replay({ log, speed, playKey, onRound, foeColor }: ReplayProps) 
     const hpAt = (side: "a" | "b", i: number, r: number) => r < 0 ? (side === "a" ? log.a : log.b)[i].hp : log.hpAfterRound[Math.min(r, rounds - 1)][side][i];
     const byRound = (r: number) => log.shots.filter(s => s.round === r);
 
-    const drawShip = (p: Pos, side: "a" | "b", station: boolean, alpha: number, stealthy: boolean) => {
+    const drawShip = (p: Pos, side: "a" | "b", station: boolean, alpha: number, stealthy: boolean, rank = 0) => {
       ctx.save(); ctx.translate(p.x, p.y); ctx.globalAlpha = alpha * (stealthy ? 0.45 : 1);
       const col = side === "a" ? "#e2b24a" : foeColor; ctx.fillStyle = "#c9d1dc"; ctx.strokeStyle = col; ctx.lineWidth = 2;
       if (station) { ctx.beginPath(); for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2; ctx.lineTo(Math.cos(a) * p.r, Math.sin(a) * p.r); } ctx.closePath(); ctx.fillStyle = "#59616e"; ctx.fill(); ctx.stroke(); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(0, 0, 5, 0, 7); ctx.fill(); }
       else { const d = side === "a" ? 1 : -1; ctx.beginPath(); ctx.moveTo(d * p.r * 1.3, 0); ctx.lineTo(-d * p.r * 0.8, -p.r * 0.75); ctx.lineTo(-d * p.r * 0.5, 0); ctx.lineTo(-d * p.r * 0.8, p.r * 0.75); ctx.closePath(); ctx.fill(); ctx.stroke();
         ctx.fillStyle = col; ctx.globalAlpha *= 0.85; ctx.beginPath(); ctx.arc(-d * p.r * 0.75, 0, 3.2, 0, 7); ctx.fill(); }
+      // rank chevrons
+      if (rank > 0) { ctx.globalAlpha = 1; ctx.strokeStyle = "#ffd36b"; ctx.lineWidth = 1.6; for (let k = 0; k < Math.min(5, rank); k++) { const yy = -p.r - 6 - k * 4; ctx.beginPath(); ctx.moveTo(-5, yy + 2); ctx.lineTo(0, yy - 1); ctx.lineTo(5, yy + 2); ctx.stroke(); } }
       ctx.restore();
     };
     const bar = (p: Pos, hp: number, max: number, side: "a" | "b") => {
@@ -50,8 +54,6 @@ export function Replay({ log, speed, playKey, onRound, foeColor }: ReplayProps) 
     const drawShot = (s: Shot, t: number, from: Pos, to: Pos) => {
       const look = WEAPON_LOOK[s.weapon ?? "kinetic"] ?? WEAPON_LOOK.kinetic, k = Math.min(1, t * look.speed);
       if (k <= 0) return false;
-      // a miss flies past its target
-      if (!s.hit) { const ox = (s.from % 2 ? 1 : -1) * (to.r + 22), oy = ((s.from * 7) % 3 - 1) * (to.r + 18); to = { ...to, x: to.x + ox * (s.side === "a" ? 1 : -1) * 0.6, y: to.y + oy }; }
       const x = from.x + (to.x - from.x) * k, y = from.y + (to.y - from.y) * k;
       ctx.save(); ctx.strokeStyle = look.color; ctx.fillStyle = look.color; ctx.shadowColor = look.color; ctx.shadowBlur = 10;
       if (look.kind === "beam") { if (t < 0.35) { ctx.globalAlpha = 1 - t / 0.35; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); ctx.stroke(); } }
@@ -59,8 +61,8 @@ export function Replay({ log, speed, playKey, onRound, foeColor }: ReplayProps) 
       else if (look.kind === "tracer") { const bx = from.x + (to.x - from.x) * Math.max(0, k - 0.12), by = from.y + (to.y - from.y) * Math.max(0, k - 0.12); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(x, y); ctx.stroke(); }
       else { ctx.beginPath(); ctx.arc(x, y, look.kind === "pulse" ? 5 : 4, 0, 7); ctx.fill(); }
       ctx.restore();
-      if (k >= 1 && t < 1.2 && !s.hit) { ctx.save(); ctx.globalAlpha = Math.max(0, 1 - (t - 1 / look.speed) * 3); ctx.fillStyle = "#93a1b8"; ctx.font = "600 11px Barlow Condensed, sans-serif"; ctx.fillText("MISS", to.x, to.y - 8); ctx.restore(); return true; }
-      if (k >= 1 && t < 1.2 && s.crit) { ctx.save(); ctx.globalAlpha = Math.max(0, 1 - (t - 1 / look.speed) * 2); ctx.fillStyle = "#ffd36b"; ctx.font = "700 13px Barlow Condensed, sans-serif"; ctx.textAlign = "center"; ctx.fillText("CRITICAL", to.x, to.y - to.r - 14); ctx.strokeStyle = "#ffd36b"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(to.x, to.y, to.r + 10, 0, 7); ctx.stroke(); ctx.restore(); }
+      if (k >= 1 && t < 1.6) { ctx.save(); const age = t - 1 / look.speed; ctx.globalAlpha = Math.max(0, 1 - age * 1.4); ctx.fillStyle = s.kill ? "#ffd36b" : s.side === "a" ? "#ffe6a8" : "#ffb4a8"; ctx.font = `700 ${s.kill ? 15 : 12}px Barlow Condensed, sans-serif`; ctx.textAlign = "center";
+        ctx.fillText(`-${s.dmg}${s.kill ? " KILL" : ""}`, to.x + ((s.from * 13) % 17 - 8), to.y - to.r - 10 - age * 26); ctx.restore(); }
       if (k >= 1 && t < 1.2) { // impact
         const tgt = s.side === "a" ? log.b[s.to] : log.a[s.to];
         ctx.save(); if (tgt?.defense === "shields") { ctx.strokeStyle = "rgba(127,176,230,.85)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(to.x, to.y, to.r + 6, 0, 7); ctx.stroke(); }
@@ -79,7 +81,7 @@ export function Replay({ log, speed, playKey, onRound, foeColor }: ReplayProps) 
       for (const [side, units, pos] of [["a", log.a, A], ["b", log.b, B]] as const) units.forEach((u, i) => {
         const hp = hpAt(side, i, shown), key = side + i;
         if (hp <= 0) { if (!dead.has(key)) { dead.add(key); booms.push({ x: pos[i].x, y: pos[i].y, t: now, big: !u.ship }); } return; }
-        drawShip(pos[i], side, !u.ship, 1, u.defense === "stealth" && r === 0); bar(pos[i], hp, u.max, side);
+        drawShip(pos[i], side, !u.ship, 1, u.defense === "stealth", rankOfXp(u.xp)); bar(pos[i], hp, u.max, side);
       });
       if (r < rounds) for (const s of byRound(r)) {
         const from = (s.side === "a" ? A : B)[s.from], to = (s.side === "a" ? B : A)[s.to]; if (!from || !to) continue;

@@ -1,7 +1,9 @@
 import { StrictMode, useCallback, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { HULLS, WEAPONS, DEFENSES } from "../../src/data/space";
-import { fight, odds, roster, stage, WAR_HULLS, type Group, type Setup } from "./sim";
+import { HULL_STRENGTH } from "../../src/data/combat";
+import { fight, odds, roster, stage, threeTurnOdds, matchups, RANK_NAMES, WAR_HULLS, type Group, type Setup } from "./sim";
+import { XP } from "../../src/data/combat";
 import { Replay } from "./Replay";
 import "./lab.css";
 
@@ -23,9 +25,10 @@ function GroupRow({ g, onChange, onRemove }: { g: Group; onChange: (g: Group) =>
       <select value={g.hull} onChange={e => onChange({ ...g, hull: e.target.value })} aria-label="Hull">{WAR_HULLS.map(id => <option key={id} value={id}>{HULLS[id].name}</option>)}</select>
       <select value={g.weapon ?? ""} onChange={e => onChange({ ...g, weapon: e.target.value || null })} aria-label="Weapon"><option value="">No weapon</option>{Object.entries(WEAPONS).map(([k, w]) => <option key={k} value={k}>{w.name}</option>)}</select>
       <select value={g.defense ?? ""} onChange={e => onChange({ ...g, defense: e.target.value || null })} aria-label="Defence"><option value="">No defence</option>{Object.entries(DEFENSES).map(([k, d]) => <option key={k} value={k}>{d.name}</option>)}</select>
+      <select value={g.rank ?? 0} onChange={e => onChange({ ...g, rank: +e.target.value })} aria-label="Rank">{RANK_NAMES.map((r, i) => <option key={r} value={i}>{r}</option>)}</select>
       <input type="number" min={1} max={30} value={g.count} onChange={e => onChange({ ...g, count: Math.max(1, Math.min(30, +e.target.value || 1)) })} aria-label="How many" />
       <button className="x" onClick={onRemove} aria-label="Remove">×</button>
-      <small>{h.name}: hull {h.hp}, attack {h.atk}. {h.note}</small>
+      <small>{h.name}: base strength {HULL_STRENGTH[g.hull]}. {h.note}{g.rank ? ` ${RANK_NAMES[g.rank]}: ${XP.ranks[g.rank - 1]} XP, +${g.rank * 15}% strength.` : ""}</small>
     </div>
   );
 }
@@ -46,6 +49,7 @@ function App() {
   const foeColor = useMemo(() => stage(s).civs[1].color, []); // eslint-disable-line react-hooks/exhaustive-deps
   const onRound = useCallback((r: number) => setRound(r), []);
   const winText = result.winner === "attacker" ? (result.retreated ? "You win: they withdraw" : "You win") : result.winner === "defender" ? (result.retreated ? "They win: you withdraw" : "The defender wins") : result.winner === "draw" ? "Undecided this turn" : "No battle: neither side can fight";
+  const three = useMemo(() => threeTurnOdds(s), [s]), table = useMemo(() => matchups(s), [s]);
   return (
     <div className="lab">
       <header><div><p className="kicker">Galactic Dominion · Lab</p><h1>Warfare</h1></div><p className="muted">Runs the game's real combat code. Set up two fleets, watch the battle, then roll it hundreds of times to see the odds. Tell me what feels wrong.</p></header>
@@ -72,7 +76,8 @@ function App() {
             <span className="muted">Speed</span>{[0.5, 1, 2, 4].map(v => <button key={v} className={"chip" + (speed === v ? " on" : "")} onClick={() => setSpeed(v)}>{v}×</button>)}
             <span className="muted">Battle #{s.battleNo} · round {round || "–"}</span>
           </div>
-          <div className={"outcome " + result.winner}><b>{winText}</b><span>You lost {result.aLost} of {result.log.a.length} · they lost {result.bLost} of {result.log.b.length} · {result.rounds} round{result.rounds === 1 ? "" : "s"} · {result.hits} of {result.shots} shots hit, {result.crits} critical</span>
+          <div className={"outcome " + result.winner}><b>{winText}</b><span>You lost {result.aLost} of {result.log.a.length} · they lost {result.bLost} of {result.log.b.length} · {result.rounds} round{result.rounds === 1 ? "" : "s"} · {result.shots} shots, {result.kills} kills</span>
+            {result.log.xpGained && <span className="muted">Experience: your survivors gained {Math.round(result.log.xpGained.a.reduce((x, y) => x + y, 0) / Math.max(1, result.log.a.filter(u => u.ship).length))} XP each on average.</span>}
             {result.retreated > 0 && <span>The beaten side withdrew {result.retreated} ship{result.retreated === 1 ? "" : "s"} to its nearest system.</span>}
             {result.winner === "draw" && <span className="muted">Both sides are still standing. In the game the battle carries on next turn, with the damage kept.</span>}
             {result.winner === "attacker" && s.ownsSystem && <span>Next: with nothing armed of theirs left, a 3-turn siege would take the system.</span>}</div>
@@ -81,30 +86,40 @@ function App() {
               return <tr key={i} className={round === i + 1 ? "on" : ""}><td>{i + 1}</td><td>{dA}</td><td>{dB}</td><td>{a} / {Math.round(result.aHp0)}</td><td>{b} / {Math.round(result.bHp0)}</td></tr>; })}</tbody></table>
         </main>
         <aside className="results">
-          <section><h3>Odds</h3>
+          <section><h3>This turn (500 battles)</h3>
             {!mc ? <button className="btn gold wide" onClick={() => setMc(odds(s, 500))}>Fight it 500 times</button> : <>
               <div className="bars"><i className="att" style={{ width: pct(mc.att) }} /><i className="draw" style={{ width: pct(mc.draw) }} /><i className="def" style={{ width: pct(mc.def) }} /></div>
               <p><b className="good">You win {pct(mc.att)}</b> · draw {pct(mc.draw)} · <b className="bad">they win {pct(mc.def)}</b></p>
-              <p className="muted">On average you lose {mc.aLost.toFixed(1)} ships and they lose {mc.bLost.toFixed(1)}. A side withdrew in {pct(mc.retreats)} of battles. "Draw" means still fighting after 8 rounds; it carries on next turn.</p>
+              <p className="muted">This turn only. On average you lose {mc.aLost.toFixed(1)} ships and they lose {mc.bLost.toFixed(1)}. A side withdrew in {pct(mc.retreats)} of battles. "Draw" means both still stand; it carries on next turn.</p>
               <button className="btn small" onClick={() => setMc(odds(s, 500))}>Run again</button></>}
+          </section>
+          <section><h3>Within 3 turns</h3>
+            <div className="bars"><i className="att" style={{ width: pct(three.aWin) }} /><i className="draw" style={{ width: pct(three.open) }} /><i className="def" style={{ width: pct(three.bWin) }} /></div>
+            <p><b className="good">You win {pct(three.aWin)}</b> · still fighting {pct(three.open)} · <b className="bad">they win {pct(three.bWin)}</b></p>
+            <p className="muted">This is the chance the game shows when you drag ships onto an enemy. You lose about {three.aLost.toFixed(1)} ships; they lose about {three.bLost.toFixed(1)}.</p>
+          </section>
+          <section><h3>Combat preview</h3>
+            <table className="mini"><thead><tr><th>Yours vs theirs</th><th>You deal</th><th>You take</th></tr></thead><tbody>
+              {table.map((r, i) => <tr key={i}><td>{r.a} ({r.aAtk}) vs {r.b} ({r.bDef})</td><td className="good">{r.dealt || "–"}</td><td className="bad">{r.taken || "–"}</td></tr>)}</tbody></table>
+            <p className="muted">Expected HP per shot before the 80–120% roll, like Civ's combat preview. Strength in brackets: yours when firing, theirs when defending.</p>
           </section>
           <section><h3>Units as the game sees them</h3>
             {(["a", "b"] as const).map(k => <div key={k} className="roster"><b>{k === "a" ? "You" : "Rival"}</b>{units[k].length === 0 && <span className="muted">Nothing.</span>}
               {Object.values(units[k].reduce((m, u) => { const key = `${u.name}|${u.hp}|${u.atk}|${u.weapon}|${u.defense}`; (m[key] ??= { ...u, n: 0 }).n++; return m; }, {} as Record<string, typeof units.a[number] & { n: number }>)).map((u, i) =>
-                <span key={i}>{u.n}× {u.name}: hull {u.hp}, attack {u.atk}{u.weapon ? `, ${WEAPONS[u.weapon].name.toLowerCase()}` : ""}{u.defense ? `, ${DEFENSES[u.defense].name.toLowerCase()}` : ""}</span>)}</div>)}
+                <span key={i}>{u.n}× {u.name}{u.rank ? ` (${RANK_NAMES[u.rank]})` : ""}: {u.hp} HP, strength {u.atk} firing / {u.def} defending{u.weapon ? `, ${WEAPONS[u.weapon].name.toLowerCase()}` : ""}{u.defense ? `, ${DEFENSES[u.defense].name.toLowerCase()}` : ""}</span>)}</div>)}
           </section>
           <section className="rules"><h3>Current rules</h3>
             <ol>
-              <li>A battle happens at the end of a turn when two empires at war have forces in the same system. Both sides fire at once each round, for up to <b>8 rounds</b> or until one side has nothing armed left.</li>
-              <li>Each side <b>focuses fire</b>: about 65% of shots go at the enemy closest to dying, the rest at random targets, so ships actually die.</li>
-              <li>Every shot rolls to <b>hit</b>: 85%, less against small hulls (corvette −22%, frigate −14%, destroyer −12%, cruiser −7%) and −20% more against stealth. A hit is a <b>critical</b> 10% of the time (×1.75).</li>
-              <li>Damage = attack × weapon-against-defence × luck (80–120%). Railguns ×1.5 vs shields, ×0.7 vs armour; lasers ×1.5 vs armour, ×0.7 vs shields; missiles ×0.4 vs point defence.</li>
-              <li>Armour +40% hull. Point defence +15%. Shields +35% and regenerate 8% each round. Stealth is hard to hit.</li>
-              <li><b>Arms technology</b> multiplies hull <i>and</i> attack by 0.7 + 0.45 × level, the same for everyone. Your level is 1 + 0.5 per Military technology; a rival's is its technology. Defence stations scale too.</li>
-              <li>If both sides still stand after 8 rounds, one left under 75% of the other's strength <b>withdraws</b> to its nearest system (unless it has stations to hold). Otherwise the fight carries on next turn.</li>
-              <li><b>Repairs</b>: a ship that did not fight repairs 5% of its hull a turn in deep space, 15% in your own system, 35% where you have a Spaceport.</li>
+              <li>Modelled on <b>Civilization V</b>. Every ship has <b>100 HP</b> (stations 200) and a <b>Combat Strength</b>. Each hull class sets a base strength: corvette 12, frigate 18, destroyer 26, cruiser 38, carrier 44, battleship 56, dreadnought 90.</li>
+              <li>Bonuses are percentages that <b>add together</b>: arms technology +12% per level above 1 (yours: +0.5 level per Military technology), rank +15% each, weapon (missiles +10, lasers +5, plasma +20, antimatter +35, none −20) when firing, defence (armour +20, shields +15, point defence +10, stealth +30) when defending, +15% defending a system you own, flanking +10% per extra ship already firing at the same target (up to +30%).</li>
+              <li>Counters: railguns +25% vs shields and −15% vs armour; lasers +25% vs armour and −15% vs shields; missiles −40% vs point defence (carriers ignore it).</li>
+              <li><b>Damage</b> per shot = 30 × Civ's ratio multiplier × a roll of 80–120%. At 1.5:1 strength the stronger side deals about 39 and takes about 23; at 2:1 about 52 and 17; at 3:1 about 91 and 10. A ship that is hurt deals up to a third less.</li>
+              <li>Three rounds per turn, both sides at once. About 65% of shots focus on the enemy closest to dying.</li>
+              <li>If both sides still stand, one with under half the other's strength withdraws (unless it has stations); otherwise it carries on next turn.</li>
+              <li><b>Experience</b>: +5 per round a ship fires, +3 when fired at, +10 per kill. Ranks at 10, 30, 60, 100 and 150 XP (Regular, Veteran, Elite, Ace, Legend), each +15% strength.</li>
+              <li><b>Healing</b> per turn without fighting or flying between stars: 10 HP in the field, 20 in your own system, 25 at a Spaceport. Shields restore 6 HP each round in battle.</li>
               <li>If you win and they have nothing armed left in their system, a 3-turn siege takes the whole system.</li>
-              <li>Not yet: experience and ranks, attacking a single planet, retreat orders you give yourself.</li>
+              <li>Not yet: choosing promotions, fortifying, admirals, attacking a single planet.</li>
             </ol>
           </section>
         </aside>

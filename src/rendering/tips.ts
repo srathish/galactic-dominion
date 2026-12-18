@@ -3,6 +3,7 @@ import type { ThreeEvent } from "@react-three/fiber";
 import { useGame, type Tip } from "../state/store";
 import { BODY, DEFENSES, HULLS, MEGAS, STAR, WEAPONS } from "../data/space";
 import { megaPrice, shipStats } from "../engine/space/space";
+import { RANK_NAMES } from "../data/combat";
 import { DISTRICTS } from "../data/districts";
 import { TERRAIN } from "../data/terrain";
 import type { Body, GameState, Ship, StarSystem, World } from "../engine/types";
@@ -87,8 +88,8 @@ const ROLE_DOES: Record<string, string> = {
 /** A ship you can build: what it is for, its fighting numbers and its cost. */
 export function shipTip(g: GameState, designId: string, cost: { production: number; minerals: number }, turns: number | null): Tip {
   const st = shipStats(g, { civ: 0, design: designId }), hull = HULLS[st.hull], lines = [ROLE_DOES[hull.role] ?? hull.note];
-  if (hull.role === "war") lines.push(`${hull.note} Hull ${st.maxHp}, attack ${Math.round(st.atk)}${st.weapon ? ` with ${WEAPONS[st.weapon].name.toLowerCase()}` : ""}${st.defense ? `, ${DEFENSES[st.defense].name.toLowerCase()} (${DEFENSES[st.defense].note})` : ""}.`);
-  else lines.push(`Hull ${st.maxHp}; it cannot fight.`);
+  if (hull.role === "war") lines.push(`${hull.note} Strength ${Math.round(st.atk)} firing, ${Math.round(st.strength)} defending${st.weapon ? `; ${WEAPONS[st.weapon].name.toLowerCase()}` : ""}${st.defense ? `, ${DEFENSES[st.defense].name.toLowerCase()} (${DEFENSES[st.defense].note})` : ""}. 100 HP.`);
+  else lines.push(`Strength ${Math.round(st.strength)} when defending; it cannot attack.`);
   lines.push(`Costs ${Math.round(cost.production)} production and ${cost.minerals} minerals${turns !== null ? `, about ${turns} ${turns === 1 ? "turn" : "turns"} here` : ""}.`);
   return { title: st.name, kind: hull.role === "war" ? "Warship" : hull.role === "constructor" ? "Construction ship" : hull.role === "colony" ? "Colony ship" : "Explorer", lines, ui: true };
 }
@@ -109,7 +110,7 @@ export function buttonTip(make: () => Tip) {
 export function fleetShipTip(g: GameState, ship: Ship): Tip {
   const st = shipStats(g, ship), hull = HULLS[st.hull], design = g.designs.find(d => d.id === ship.design), mine = ship.civ === 0;
   const lines = [ROLE_DOES[hull.role] ?? hull.note];
-  if (hull.role === "war") lines.push(`Hull ${Math.round(ship.hp)} of ${st.maxHp}, attack ${Math.round(st.atk)}.`);
+  lines.push(`${Math.round(ship.hp)}/${st.maxHp} HP${hull.role === "war" ? `, strength ${Math.round(st.atk)}` : ""}${st.rank ? ` · ${RANK_NAMES[st.rank]} (${ship.xp ?? 0} XP)` : ""}.`);
   if (ship.destBody !== null) lines.push(`Heading to ${g.bodies[ship.destBody].name}.`); else if (ship.body !== null) lines.push(`At ${g.bodies[ship.body].name}${mine && !ship.auto ? ", waiting for orders" : ""}.`);
   if (mine) lines.push(ship.auto ? "On Auto. Click to select it." : "Click to select it and give orders.");
   return { title: `${design?.name ?? hull.name}${mine ? "" : ` (${g.civs[ship.civ]?.name ?? "unknown"})`}`, kind: mine ? "Your ship" : "Foreign ship", lines };

@@ -59,6 +59,8 @@ export interface Ship {
   settle?: boolean; auto?: boolean;
   /** the last turn this ship fought; ships that fought do not repair that turn */
   fought?: number;
+  /** combat experience; ranks at 10, 30, 60, 100 and 150 */
+  xp?: number;
 }
 export interface Civ {
   id: number; key: string; name: string; color: string; human: boolean; alive: boolean; dormant: boolean;

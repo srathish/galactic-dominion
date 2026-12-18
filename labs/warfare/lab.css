@@ -27,3 +27,5 @@ label{display:grid;gap:3px;margin-bottom:8px;font-size:13px}label small{color:va
 .bars{display:flex;height:14px;border-radius:7px;overflow:hidden;background:rgba(255,255,255,.06);margin-bottom:6px}.bars i{display:block;height:100%}.bars .att{background:var(--good)}.bars .draw{background:#5d6b82}.bars .def{background:var(--bad)}
 .results p{margin:4px 0}.roster{display:grid;gap:2px;margin-bottom:8px;font-size:12.5px}.roster b{font-size:13px}
 .rules ol{margin:0;padding-left:18px;display:grid;gap:6px;font-size:12.5px;color:#cfd7e6}
+.grp{grid-template-columns:1.2fr 1fr 1.1fr .9fr 46px 20px}
+.mini{width:100%;border-collapse:collapse;font-size:12px}.mini td,.mini th{padding:3px 4px;border-bottom:1px solid var(--line);text-align:right}.mini td:first-child,.mini th:first-child{text-align:left}.mini th{color:var(--muted);font-weight:500}
