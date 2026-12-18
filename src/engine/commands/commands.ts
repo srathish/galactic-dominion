@@ -1,9 +1,9 @@
 import { SPEED_COST } from "../../data/calendar";
 import { DISTRICTS } from "../../data/districts";
-import { BODY, DEFENSES, EVOLUTIONS, GOVERNMENTS, HULLS, WEAPONS } from "../../data/space";
+import { DEFENSES, EVOLUTIONS, GOVERNMENTS, HULLS, WEAPONS } from "../../data/space";
 import { districtAllowed, districtCost, empireMods, shipCost, syncPopulation, upgradeCost } from "../economy/economy";
 import { processTurn, techAvailable, completeQueueItem, enqueueUpgrade } from "../turns/turn";
-import { colonize, colonyCapacity, designOf, knows, megaAllowed, note, orderMove, canColonize } from "../space/space";
+import { colonize, colonyCapacity, designOf, knows, megaAllowed, note, orderMove, canColonize, establishOutpost } from "../space/space";
 import { diplomacyAction } from "../diplomacy/diplomacy";
 import { resolveEvent } from "../events/events";
 import { lacking } from "../../data/advice";
@@ -72,17 +72,19 @@ export function applyCommand(g: GameState, c: Command): string | null {
     case "sendColonists": {
       const b = g.bodies[c.body]; if (!b) return "No such world."; const why = canColonize(g, b); if (why) return why;
       const ships = c.ships.map(id => g.ships.find(s => s.id === id && s.civ === 0 && designOf(g, s.design).hull === "colony")).filter(Boolean); if (!ships.length) return "No colony ship selected.";
-      let err: string | null = null, sent = 0; for (const s of ships) { if (s!.body === b.id && !s!.transit) { const e = colonize(g, s!); if (e) err = e; else sent++; continue; } const e = orderMove(g, s!, b.system, b.id); if (e) err = e; else { s!.settle = true; s!.auto = false; sent++; } } if (!sent) return err; break; }
-    case "autoColony": { let n = 0; for (const id of c.ships) { const s = g.ships.find(x => x.id === id && x.civ === 0); if (s && designOf(g, s.design).hull === "colony") { s.auto = c.on; if (!c.on && !s.transit && !s.route.length && s.destBody === null) s.settle = false; n++; } } if (!n) return "No colony ship selected."; break; }
+      let err: string | null = null, sent = 0; for (const s of ships) { if (s!.body === b.id && !s!.transit) { const e = colonize(g, s!); if (e) err = e; else { s!.auto = false; sent++; } continue; } const e = orderMove(g, s!, b.system, b.id); if (e) err = e; else { s!.settle = true; s!.auto = false; sent++; } } if (!sent) return err; break; }
+    case "autoColony":
+    case "autoShip": {
+      const colonyOnly = c.type === "autoColony"; let n = 0;
+      for (const id of c.ships) { const s = g.ships.find(x => x.id === id && x.civ === 0); if (!s || (colonyOnly && designOf(g, s.design).hull !== "colony")) continue; s.auto = c.on; if (!c.on && !s.transit && !s.route.length && s.destBody === null) s.settle = false; n++; }
+      if (!n) return colonyOnly ? "No colony ship selected." : "No ship selected."; break; }
     case "shipAction": {
       const ship = g.ships.find(s => s.id === c.ship && s.civ === 0); if (!ship) return "No such ship."; if (ship.transit) return "That ship is in transit."; const hull = designOf(g, ship.design).hull;
-      if (c.action === "scrap") g.ships.splice(g.ships.indexOf(ship), 1);
-      else if (c.action === "colonize") { if (hull !== "colony") return "Only a colony ship can found a settlement."; const e = colonize(g, ship); if (e) return e; }
-      else if (c.action === "outpost") { if (hull !== "builder") return "Only a constructor can build an outpost."; if (ship.body === null) return "Fly the constructor to a world first."; const b = g.bodies[ship.body];
-        if (b.world !== null || b.outpost) return "There is already a settlement or outpost here."; if (b.owner !== null && b.owner !== 0) return "Another civilization holds this world."; if (!b.surveyed) return "Survey it first."; { const so = g.systems[b.system].owner; if (so !== null && so !== 0) return `This system belongs to ${g.civs[so]?.name ?? "another civilization"}.`; } if (g.stock.credits < 120) return "An outpost costs 120 credits.";
-        g.stock.credits -= 120; b.outpost = true; b.owner = 0; if (g.systems[b.system].owner === null) g.systems[b.system].owner = 0; g.stats.firstOutpost ??= g.turn; note(g, `Outpost established at ${b.name}. ${BODY[b.type].colonize === null ? "" : "It mines the surface and runs a small laboratory."}`, "good"); }
+      if (c.action === "scrap") { ship.auto = false; g.ships.splice(g.ships.indexOf(ship), 1); }
+      else if (c.action === "colonize") { if (hull !== "colony") return "Only a colony ship can found a settlement."; const e = colonize(g, ship); if (e) return e; ship.auto = false; }
+      else if (c.action === "outpost") { const e = establishOutpost(g, ship); if (e) return e; ship.auto = false; }
       else if (c.action === "gate") { if (hull !== "builder") return "Only a constructor can build a gate."; if (!knows(g, "artificialWormholes")) return "Research Artificial wormholes first."; const s = g.systems[ship.sys]; if (s.gate) return "This system already has a gate."; if (s.owner !== 0) return "You must own the system.";
-        if (g.stock.credits < 600 || g.stock.minerals < 300) return "A gate costs 600 credits and 300 minerals."; g.stock.credits -= 600; g.stock.minerals -= 300; s.gate = true; note(g, `Wormhole gate built at ${s.name}.`, "good"); }
+        if (g.stock.credits < 600 || g.stock.minerals < 300) return "A gate costs 600 credits and 300 minerals."; g.stock.credits -= 600; g.stock.minerals -= 300; s.gate = true; ship.auto = false; note(g, `Wormhole gate built at ${s.name}.`, "good"); }
       break; }
     case "startMega": { const e = megaAllowed(g, c.sys, c.body, c.mega); if (e) return e; g.systems[c.sys].megas.push({ id: c.mega, body: c.body, stage: 0, progress: -1, done: false }); break; }
     case "saveDesign": {

@@ -123,9 +123,12 @@ function arriveSystem(g: GameState, ship: Ship, via: string) {
     discover(g, s); }
   if (s.owner !== null && s.owner !== 0) contact(g, s.owner, `Your ship reached ${s.name}`);
 }
+function chartBody(g: GameState, b: Body) {
+  if (b.surveyed) return; b.surveyed = true; g.research.progress += 15; g.stats.firstSurvey ??= g.turn;
+  note(g, `${b.name} surveyed: ${BODY[b.type].name.toLowerCase()}. ${BODY[b.type].note}`, "good");
+}
 function arriveBody(g: GameState, ship: Ship) {
-  if (ship.civ !== 0 || ship.body === null) return; const b = g.bodies[ship.body];
-  if (!b.surveyed) { b.surveyed = true; g.research.progress += 15; g.stats.firstSurvey ??= g.turn; note(g, `${b.name} surveyed: ${BODY[b.type].name.toLowerCase()}. ${BODY[b.type].note}`, "good"); }
+  if (ship.civ !== 0 || ship.body === null) return; chartBody(g, g.bodies[ship.body]);
 }
 /** Moves every ship one turn along its orders. */
 export function moveShips(g: GameState) {
@@ -203,3 +206,144 @@ export function colonyOrders(g: GameState) {
     if (orderMove(g, ship, b.system, b.id) === null) { ship.settle = true; if (ship.body === b.id) colonize(g, ship); }
   }
 }
+
+const OUTPOST_COST = 120;
+/** A constructor founds an outpost on the world it is already orbiting. Shared by the manual order and by automation. */
+export function establishOutpost(g: GameState, ship: Ship): string | null {
+  if (designOf(g, ship.design).hull !== "builder") return "Only a constructor can build an outpost.";
+  if (ship.body === null) return "Fly the constructor to a world first.";
+  const b = g.bodies[ship.body];
+  if (b.world !== null || b.outpost) return "There is already a settlement or outpost here.";
+  if (b.owner !== null && b.owner !== 0) return "Another civilization holds this world.";
+  if (!b.surveyed) return "Survey it first.";
+  const so = g.systems[b.system].owner; if (so !== null && so !== 0) return `This system belongs to ${g.civs[so]?.name ?? "another civilization"}.`;
+  if (g.stock.credits < OUTPOST_COST) return "An outpost costs 120 credits.";
+  g.stock.credits -= OUTPOST_COST; b.outpost = true; b.owner = 0;
+  if (g.systems[b.system].owner === null) g.systems[b.system].owner = 0;
+  g.stats.firstOutpost ??= g.turn;
+  note(g, `Outpost established at ${b.name}. ${BODY[b.type].colonize === null ? "" : "It mines the surface and runs a small laboratory."}`, "good");
+  return null;
+}
+
+const idleAuto = (s: Ship) => s.civ === 0 && !!s.auto && !s.transit && !s.route.length && s.destBody === null;
+function closer(a: readonly number[], b: readonly number[]): boolean {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false;
+}
+function routeTurns(g: GameState, from: number, to: number): number | null {
+  if (from === to) return 0; if (!canGoInterstellar(g)) return null;
+  const route = findRoute(g, 0, from, to); if (!route?.length) return null; return route.reduce((sum, hop) => sum + hop.turns, 0);
+}
+/** Travel time, then distance, then orbit (a moon of the current world counts as nearest), then id. */
+function approach(g: GameState, ship: Ship, body: Body): number[] | null {
+  const hops = body.system === ship.sys ? 0 : routeTurns(g, ship.sys, body.system); if (hops === null) return null;
+  const here = ship.body !== null ? g.bodies[ship.body] : null;
+  const orbit = here && body.parent === here.id ? -1 : here ? Math.abs(body.orbit - here.orbit) : body.orbit;
+  const dist = body.system === ship.sys ? 0 : sysDist(g.systems[ship.sys], g.systems[body.system]);
+  return [hops + (body.id === ship.body ? 0 : inSystemTurns(g)), dist, orbit, body.id];
+}
+function atWarWithPlayer(g: GameState, civ: number): boolean {
+  const c = g.civs[civ]; return !!c && !c.human && c.contact && c.status === "war";
+}
+function outpostSite(g: GameState, b: Body): boolean {
+  if (!b.surveyed || b.outpost || b.world !== null || (b.owner !== null && b.owner !== 0)) return false;
+  const owner = g.systems[b.system].owner; return owner === null || owner === 0;
+}
+
+function automateProbes(g: GameState) {
+  const probes = g.ships.filter(s => idleAuto(s) && designOf(g, s.design).hull === "probe").sort((a, b) => a.id - b.id);
+  const claimedBodies = new Set<number>(), claimedSystems = new Set<number>();
+  const claimBody = (id: number) => { claimedBodies.add(id); const sys = g.bodies[id].system; if (!g.systems[sys].explored) claimedSystems.add(sys); };
+  for (const other of g.ships) {
+    if (other.civ !== 0 || designOf(g, other.design).hull !== "probe" || probes.includes(other)) continue;
+    if (other.destBody !== null) claimBody(other.destBody); else if (other.route.length) claimedSystems.add(other.route[other.route.length - 1].sys);
+  }
+  const surveyBody = (ship: Ship): Body | null => {
+    let best: Body | null = null, key = [Infinity, Infinity, Infinity];
+    for (const b of g.bodies) {
+      if (b.surveyed || claimedBodies.has(b.id) || claimedSystems.has(b.system)) continue;
+      const sys = g.systems[b.system]; if (!sys.seen && !sys.explored) continue;
+      const next = approach(g, ship, b); if (!next || !closer(next, key)) continue; best = b; key = next;
+    }
+    return best;
+  };
+  const unvisited = (ship: Ship): number | null => {
+    let best: number | null = null, key = [Infinity, Infinity, Infinity];
+    for (const sys of g.systems) {
+      if (sys.explored || claimedSystems.has(sys.id) || sys.id === ship.sys) continue;
+      const turns = routeTurns(g, ship.sys, sys.id); if (turns === null || turns <= 0) continue;
+      const next = [turns, sysDist(g.systems[ship.sys], sys), sys.id]; if (!closer(next, key)) continue; best = sys.id; key = next;
+    }
+    return best;
+  };
+  for (const ship of probes) {
+    let body = surveyBody(ship);
+    if (body && body.id === ship.body) { claimBody(body.id); chartBody(g, body); body = surveyBody(ship); }
+    if (body) { if (orderMove(g, ship, body.system, body.id) === null) claimBody(body.id); continue; }
+    const sys = unvisited(ship); if (sys !== null && orderMove(g, ship, sys, null) === null) claimedSystems.add(sys);
+  }
+}
+
+function automateBuilders(g: GameState) {
+  const builder = (s: Ship) => s.civ === 0 && designOf(g, s.design).hull === "builder";
+  const builders = g.ships.filter(s => builder(s) && idleAuto(s)).sort((a, b) => a.id - b.id);
+  const claimed = new Set<number>();
+  const sitting = new Set(builders.flatMap(s => (s.body !== null && outpostSite(g, g.bodies[s.body]) ? [s.body] : [])));
+  for (const other of g.ships) {
+    if (!builder(other) || builders.includes(other)) continue;
+    if (other.destBody !== null && !sitting.has(other.destBody)) claimed.add(other.destBody);
+    else if (!other.route.length && other.destBody === null && other.body !== null && outpostSite(g, g.bodies[other.body])) claimed.add(other.body);
+  }
+  const nearest = (ship: Ship): Body | null => {
+    let best: Body | null = null, key = [Infinity, Infinity, Infinity];
+    for (const b of g.bodies) {
+      if (!outpostSite(g, b) || claimed.has(b.id)) continue;
+      const next = approach(g, ship, b); if (!next || !closer(next, key)) continue; best = b; key = next;
+    }
+    return best;
+  };
+  // A constructor already at a free world builds there, or waits until the treasury has 120 credits.
+  const waiting = new Set<number>();
+  for (const ship of builders) {
+    const here = ship.body !== null ? g.bodies[ship.body] : null;
+    if (!here || !outpostSite(g, here) || claimed.has(here.id)) continue;
+    claimed.add(here.id);
+    if (g.stock.credits < OUTPOST_COST || establishOutpost(g, ship) !== null) { waiting.add(ship.id); continue; }
+    claimed.delete(here.id);
+  }
+  for (const ship of builders) {
+    if (waiting.has(ship.id)) continue;
+    const site = nearest(ship); if (!site || site.id === ship.body) { if (site) claimed.add(site.id); continue; }
+    if (orderMove(g, ship, site.system, site.id) === null) claimed.add(site.id);
+  }
+}
+
+function automateWarships(g: GameState) {
+  const war = (s: Ship) => s.civ === 0 && shipStats(g, s).atk > 0;
+  const idle = g.ships.filter(s => war(s) && idleAuto(s)).sort((a, b) => a.id - b.id); if (!idle.length) return;
+  const committed = new Map<number, number>(), add = (sys: number) => committed.set(sys, (committed.get(sys) ?? 0) + 1);
+  for (const other of g.ships) {
+    if (!war(other) || idle.includes(other)) continue;
+    if (other.route.length) add(other.route[other.route.length - 1].sys); else if (!other.transit) add(other.sys);
+  }
+  const go = (ship: Ship, sys: number) => { if (sys === ship.sys) { add(sys); return; } if (orderMove(g, ship, sys, null) === null) add(sys); };
+  const threats = [...new Set(g.ships.filter(s => !s.transit && s.civ !== 0 && g.systems[s.sys]?.owner === 0 && atWarWithPlayer(g, s.civ)).map(s => s.sys))];
+  if (threats.length) {
+    for (const ship of idle) {
+      if (threats.includes(ship.sys)) { add(ship.sys); continue; }
+      const choices = threats.map(id => ({ id, turns: routeTurns(g, ship.sys, id), load: committed.get(id) ?? 0 })).filter((c): c is { id: number; turns: number; load: number } => c.turns !== null);
+      choices.sort((a, b) => a.load - b.load || a.turns - b.turns || a.id - b.id); if (choices[0]) go(ship, choices[0].id);
+    }
+    return;
+  }
+  for (const ship of idle) {
+    const ownedHere = g.systems[ship.sys]?.owner === 0;
+    if (ownedHere && (committed.get(ship.sys) ?? 0) === 0) { add(ship.sys); continue; }
+    const gaps = g.systems.filter(s => s.owner === 0).map(s => ({ id: s.id, turns: routeTurns(g, ship.sys, s.id) })).filter((c): c is { id: number; turns: number } => c.turns !== null && (committed.get(c.id) ?? 0) === 0);
+    gaps.sort((a, b) => a.turns - b.turns || a.id - b.id);
+    if (!gaps.length || gaps[0].id === ship.sys) { if (ownedHere) add(ship.sys); continue; }
+    go(ship, gaps[0].id);
+  }
+}
+
+/** Idle automated player ships take one order: colonies settle, probes survey, constructors build outposts, warships defend. */
+export function automateShips(g: GameState) { colonyOrders(g); automateProbes(g); automateBuilders(g); automateWarships(g); }

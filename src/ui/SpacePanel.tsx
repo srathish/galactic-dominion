@@ -7,7 +7,7 @@ import { Dot } from "./common";
 function ShipRow({ game, ship }: { game: GameState; ship: Ship }) {
   const picked = useGame(s => s.selectedShips), st = useGame.getState(), stats = shipStats(game, ship), on = picked.includes(ship.id);
   const where = ship.transit ? `in transit to ${game.systems[ship.route[0]?.sys ?? ship.sys].name}, ${ship.eta} turn${ship.eta === 1 ? "" : "s"}` : ship.destBody !== null ? `flying to ${game.bodies[ship.destBody].name}, ${ship.inSysEta} turn${ship.inSysEta === 1 ? "" : "s"}` : ship.body !== null ? `at ${game.bodies[ship.body].name}` : `in ${game.systems[ship.sys].name}`;
-  return <label className={"shiprow" + (on ? " on" : "")}><input type="checkbox" checked={on} disabled={ship.transit} onChange={() => st.selectShips(on ? picked.filter(i => i !== ship.id) : [...picked, ship.id])} /><span><b>{stats.name}</b><small>{where} · hull {ship.hp} of {stats.maxHp}{stats.atk > 0 ? ` · attack ${stats.atk.toFixed(0)}` : ""}</small></span></label>;
+  return <div className={"shiprow" + (on ? " on" : "")}><label><input type="checkbox" checked={on} disabled={ship.transit} onChange={() => st.selectShips(on ? picked.filter(i => i !== ship.id) : [...picked, ship.id])} /><span><b>{stats.name}</b><small>{where} · hull {ship.hp} of {stats.maxHp}{stats.atk > 0 ? ` · attack ${stats.atk.toFixed(0)}` : ""}</small></span></label><button type="button" className={"chip" + (ship.auto ? " on" : "")} aria-pressed={!!ship.auto} aria-label={`${ship.auto ? "Stop automating" : "Automate"} ${stats.name}`} onClick={() => st.dispatch({ type: "autoShip", ships: [ship.id], on: !ship.auto })}>Auto</button></div>;
 }
 /** Selection panel for the solar system and galaxy views: worlds, ships, orders, outposts, gates and megastructures. */
 export function SpacePanel({ game }: { game: GameState }) {
@@ -23,12 +23,13 @@ export function SpacePanel({ game }: { game: GameState }) {
       <h4>Your ships {scale === "galaxy" ? "here" : "in this system"}</h4>
       {here.length === 0 && <p className="muted">None. Ships are built at a Spaceport and appear in orbit of their world.</p>}
       <div className="rows">{here.map(s => <ShipRow key={s.id} game={game} ship={s} />)}</div>
-      {here.length > 1 && <button className="btn tiny" onClick={() => st.selectShips(here.filter(s => !s.transit).map(s => s.id))}>Select all here</button>}
+      {here.length > 1 && <div className="row"><button className="btn tiny" onClick={() => st.selectShips(here.filter(s => !s.transit).map(s => s.id))}>Select all here</button><button className={"btn tiny" + (here.every(s => s.auto) ? "" : " gold")} onClick={() => { const on = !here.every(s => s.auto); st.dispatch({ type: "autoShip", ships: here.map(s => s.id), on }); }}>{here.every(s => s.auto) ? "Stop auto here" : "Auto all here"}</button></div>}
       {sel.length > 0 && (<>
         <h4>{sel.length} ship{sel.length === 1 ? "" : "s"} selected</h4>
         {sel.some(s => s.sys !== sysId) && <div className="rows">{sel.filter(s => s.sys !== sysId).map(s => <ShipRow key={s.id} game={game} ship={s} />)}</div>}
         <div className="row">
           <button className={"btn" + (moveMode ? " gold" : "")} onClick={() => st.setMoveMode(!moveMode)}>{moveMode ? "Click a destination…" : "Move"}</button>
+          <button className={"btn" + (sel.every(s => s.auto) ? "" : " gold")} onClick={() => { const on = !sel.every(s => s.auto); st.dispatch({ type: "autoShip", ships: sel.map(s => s.id), on }); }}>{sel.every(s => s.auto) ? "Stop auto" : "Auto"}</button>
           {scale === "galaxy" && sel[0].sys !== sysId && <button className="btn" disabled={!route || !route.length} onClick={() => { if (st.dispatch({ type: "moveShips", ships: picked, sys: sysId, body: null })) st.say(`Course set for ${sys.name}.`); }}>{route && route.length ? `Send to ${sys.name}: ${turns} turn${turns === 1 ? "" : "s"} by ${[...new Set(route.map(h => h.via))].join(" and ")}` : "No route with your drives"}</button>}
           {body && sel.some(s => s.sys === sysId && s.body !== body.id && !s.transit) && <button className="btn" onClick={() => st.dispatch({ type: "moveShips", ships: picked, sys: sysId, body: body.id })}>Send to {body.name}</button>}
           <button className="btn" onClick={() => { for (const s of sel) st.dispatch({ type: "shipAction", ship: s.id, action: "scrap" }); }}>Scrap</button>

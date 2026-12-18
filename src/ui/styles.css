@@ -117,7 +117,7 @@ button,input,select{font:inherit;color:inherit}
 .kscale li.here{border-color:var(--gold)}
 .kscale span,.paths span{color:var(--muted);font-size:12px}
 .fleet .row{align-items:center;margin-bottom:8px}.fleet-list{list-style:none;margin:0 0 6px;padding:0;display:grid;gap:5px}.fleet-list li{display:grid;grid-template-columns:110px 1fr 230px auto auto;gap:8px;align-items:center;padding:6px 9px;border:1px solid var(--line);border-radius:7px}.fleet-list span{color:var(--muted);font-size:12px}.fleet-list select{background:#0d1626;border:1px solid var(--line);border-radius:6px;padding:5px 6px;min-width:0}@media(max-width:760px){.fleet-list li{grid-template-columns:1fr 1fr}}
-.ships-drawer{position:absolute;right:12px;top:112px;width:300px;max-height:calc(100% - 470px);min-height:150px;overflow-y:auto;z-index:4}.ships-drawer header{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}.ships-drawer h2 small{color:var(--muted);font-size:13px}.ships-drawer ul{list-style:none;margin:0 0 6px;padding:0;display:grid;gap:4px}.ships-drawer li button{display:grid;width:100%;text-align:left;gap:1px;padding:6px 9px;border:1px solid var(--line);border-radius:7px;background:rgba(255,255,255,.02);cursor:pointer}.ships-drawer li button:hover,.ships-drawer li.on button{border-color:var(--gold)}.ships-drawer li span{font-size:12px}.ships-drawer li small{color:var(--muted);font-size:11px}
+.ships-drawer{position:absolute;right:12px;top:112px;width:320px;max-height:calc(100% - 470px);min-height:150px;overflow-y:auto;z-index:4}.ships-drawer header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}.ships-drawer header .row{margin-top:0;flex-wrap:nowrap}.ships-drawer h2 small{color:var(--muted);font-size:13px}.ships-drawer>ul{list-style:none;margin:0 0 6px;padding:0;display:grid;gap:4px}.ships-drawer li .place{display:grid;width:100%;text-align:left;gap:1px;padding:6px 9px;border:1px solid var(--line);border-radius:7px;background:rgba(255,255,255,.02);cursor:pointer}.ships-drawer li .place:hover,.ships-drawer li.on .place{border-color:var(--gold)}.ships-drawer li .place span{font-size:12px}.ships-drawer li .place small{color:var(--muted);font-size:11px}.ships-drawer .ship-lines{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
 .paths{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px}
 
 .techweb{display:grid;gap:10px;min-width:0}
@@ -177,8 +177,9 @@ select option{background:#0d1422;color:#e6ebf5}
 .btn.choice{display:grid;text-align:left;gap:1px;padding:7px 10px}
 .btn.choice small{color:var(--muted);font-size:12px} .btn.choice.on{border-color:var(--gold)}
 .btn.danger{border-color:rgba(255,139,139,.5)} .btn.static{cursor:default}
-.shiprow{display:flex;gap:8px;align-items:flex-start;padding:5px 8px;border:1px solid var(--line);border-radius:7px;cursor:pointer}
-.shiprow.on{border-color:var(--gold)} .shiprow span{display:grid;line-height:1.25} .shiprow small{color:var(--muted);font-size:12px}
+.shiprow{display:flex;gap:8px;align-items:center;padding:5px 8px;border:1px solid var(--line);border-radius:7px}
+.shiprow label{display:flex;gap:8px;align-items:flex-start;flex:1;min-width:0;cursor:pointer}
+.shiprow.on{border-color:var(--gold)} .shiprow span{display:grid;line-height:1.25} .shiprow small{color:var(--muted);font-size:12px} .shiprow .chip{flex:none}
 .city-label.small b{font-size:12px} .city-label.small{padding:2px 8px;border-color:rgba(190,205,230,.35)} .city-label.dim{opacity:.6}
 .goal{display:grid;justify-items:end;text-align:right;padding:6px 10px;background:var(--glass);border:1px solid rgba(226,178,74,.4);border-radius:8px;max-width:420px}
 .goal span{font-family:var(--cond);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--gold)} .goal small{color:var(--muted);font-size:12px}

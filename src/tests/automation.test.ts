@@ -1,0 +1,193 @@
+import { describe, expect, it } from "vitest";
+import { ERAS } from "../data/calendar";
+import { calendar } from "../engine/calendar/calendar";
+import { applyCommand } from "../engine/commands/commands";
+import { EVENTS } from "../engine/events/events";
+import { newGame } from "../engine/simulation";
+import { automateShips, spawnShip } from "../engine/space/space";
+import type { GameState, Ship } from "../engine/types";
+
+const learn = (g: GameState, ...ids: string[]) => { for (const id of ids) if (!g.research.known.includes(id)) g.research.known.push(id); };
+const end = (g: GameState, n = 1) => { for (let i = 0; i < n; i++) { if (g.event) applyCommand(g, { type: "resolveEvent", choice: EVENTS.find(e => e.id === g.event!.id)!.choices.findIndex(c => !c.can || c.can(g)) }); applyCommand(g, { type: "endTurn" }); } };
+const hull = (g: GameState, id: string, weapon: string | null = null) => { g.designs.push({ id, name: id, hull: id, weapon, defense: weapon ? "armor" : null, engine: 1 }); };
+const auto = (g: GameState, ships: Ship[], on = true) => expect(applyCommand(g, { type: "autoShip", ships: ships.map(s => s.id), on })).toBeNull();
+
+describe("all-ship automation", () => {
+  it("toggles every player ship with autoShip and still accepts autoColony", () => {
+    const g = newGame(3);
+    hull(g, "probe"); hull(g, "colony"); hull(g, "builder"); hull(g, "frigate", "kinetic");
+    const earth = g.bodies.find(b => b.name === "Earth")!;
+    const probe = spawnShip(g, 0, "probe", 0, earth.id), colony = spawnShip(g, 0, "colony", 0, earth.id), builder = spawnShip(g, 0, "builder", 0, earth.id), war = spawnShip(g, 0, "frigate", 0, earth.id);
+    auto(g, [probe, colony, builder, war]);
+    expect([probe, colony, builder, war].every(s => s.auto)).toBe(true);
+    auto(g, [probe, colony, builder, war], false);
+    expect([probe, colony, builder, war].every(s => s.auto)).toBe(false);
+    expect(applyCommand(g, { type: "autoShip", ships: [], on: true })).toMatch(/No ship/);
+    expect(applyCommand(g, { type: "autoColony", ships: [probe.id], on: true })).toMatch(/colony/);
+    expect(probe.auto).toBe(false);
+    expect(applyCommand(g, { type: "autoColony", ships: [colony.id, probe.id], on: true })).toBeNull();
+    expect(colony.auto).toBe(true); expect(probe.auto).toBe(false);
+  });
+
+  it("sends probes to different unsurveyed worlds, then to different unvisited stars", () => {
+    const g = newGame(4);
+    hull(g, "probe");
+    const earth = g.bodies.find(b => b.name === "Earth")!, moon = g.bodies.find(b => b.name === "Moon")!, venus = g.bodies.find(b => b.name === "Venus")!;
+    const a = spawnShip(g, 0, "probe", 0, earth.id), b = spawnShip(g, 0, "probe", 0, earth.id);
+    auto(g, [a, b]);
+    end(g);
+    expect(a.destBody).toBe(moon.id); expect(b.destBody).toBe(venus.id);
+    expect(a.auto && b.auto).toBe(true);
+    end(g);
+    expect(moon.surveyed).toBe(true); expect(venus.surveyed).toBe(true);
+    expect(a.destBody === null || b.destBody === null || a.destBody !== b.destBody).toBe(true);
+
+    for (const body of g.bodies) if (body.system === 0) body.surveyed = true;
+    a.destBody = null; b.destBody = null; a.route = []; b.route = []; a.transit = false; b.transit = false; a.body = earth.id; b.body = earth.id; a.sys = 0; b.sys = 0; a.auto = true; b.auto = true;
+    learn(g, "hyperspace");
+    automateShips(g);
+    const destOf = (s: Ship) => s.destBody !== null ? g.bodies[s.destBody].system : s.route.at(-1)?.sys ?? s.sys;
+    expect(destOf(a)).not.toBe(0); expect(destOf(b)).not.toBe(0); expect(destOf(a)).not.toBe(destOf(b));
+    expect(g.systems[destOf(a)].explored).toBe(false); expect(g.systems[destOf(b)].explored).toBe(false);
+    end(g);
+    expect(a.auto && b.auto).toBe(true);
+    expect(a.sys !== 0 || a.route.length > 0).toBe(true);
+    expect(b.sys !== 0 || b.route.length > 0).toBe(true);
+  });
+
+  it("sends constructors to different empty worlds and never builds a gate or megastructure", () => {
+    const g = newGame(5);
+    hull(g, "builder"); learn(g, "artificialWormholes");
+    const earth = g.bodies.find(b => b.name === "Earth")!, moon = g.bodies.find(b => b.name === "Moon")!, mars = g.bodies.find(b => b.name === "Mars")!;
+    moon.surveyed = true; mars.surveyed = true;
+    const a = spawnShip(g, 0, "builder", 0, earth.id), b = spawnShip(g, 0, "builder", 0, earth.id);
+    g.stock.credits = 5000; g.stock.minerals = 5000;
+    auto(g, [a, b]);
+    end(g);
+    expect(a.destBody).toBe(moon.id); expect(b.destBody).toBe(mars.id);
+    end(g);
+    expect(moon.outpost).toBe(true); expect(mars.outpost).toBe(true); expect(moon.world).toBeNull();
+    expect(g.systems[0].gate).toBe(false); expect(g.systems[0].megas).toEqual([]);
+    expect(a.auto && b.auto).toBe(true);
+  });
+
+  it("waits on an empty surveyed world until credits reach 120, then builds the outpost", () => {
+    const g = newGame(5);
+    hull(g, "builder");
+    const belt = g.bodies.find(b => b.name === "Asteroid belt")!; belt.surveyed = true;
+    const ship = spawnShip(g, 0, "builder", 0, belt.id); ship.auto = true;
+    g.stock.credits = 119;
+    automateShips(g);
+    expect(belt.outpost).toBe(false); expect(ship.body).toBe(belt.id); expect(ship.destBody).toBeNull(); expect(ship.auto).toBe(true);
+    g.stock.credits = 120;
+    automateShips(g);
+    expect(belt.outpost).toBe(true); expect(belt.owner).toBe(0); expect(g.stock.credits).toBe(0); expect(ship.auto).toBe(true);
+    expect(g.systems[0].gate).toBe(false); expect(g.systems[0].megas).toEqual([]);
+  });
+
+  it("builds an outpost on an unclaimed world and ignores worlds another civilization owns", () => {
+    const g = newGame(6);
+    hull(g, "builder"); learn(g, "hyperspace");
+    const sys = g.systems[g.systems[0].lanes[0]]; sys.owner = null; sys.seen = true; sys.explored = true;
+    const body = g.bodies[sys.bodies[0]]; body.surveyed = true; body.world = null; body.outpost = false; body.owner = null;
+    const ship = spawnShip(g, 0, "builder", sys.id, body.id); ship.auto = true; g.stock.credits = 120;
+    automateShips(g);
+    expect(body.outpost).toBe(true); expect(body.owner).toBe(0); expect(sys.owner).toBe(0); expect(ship.auto).toBe(true);
+    expect(g.systems[0].gate).toBe(false);
+
+    const foreign = g.systems[g.systems[0].lanes[1]]; foreign.owner = 1; foreign.seen = true; foreign.explored = true;
+    const held = g.bodies[foreign.bodies[0]]; held.surveyed = true; held.world = null; held.outpost = false; held.owner = null;
+    const other = spawnShip(g, 0, "builder", 0, g.bodies.find(b => b.name === "Earth")!.id); other.auto = true; g.stock.credits = 500;
+    automateShips(g);
+    expect(other.destBody).not.toBe(held.id);
+    expect(other.route.every(h => h.sys !== foreign.id)).toBe(true);
+  });
+
+  it("sends warships to hostile ships in owned systems, otherwise garrisons an empty one", () => {
+    const g = newGame(7);
+    hull(g, "frigate", "kinetic"); learn(g, "hyperspace");
+    const earth = g.bodies.find(b => b.name === "Earth")!;
+    const dest = g.systems[g.systems[0].lanes[0]]; dest.owner = 0; dest.seen = true; dest.explored = true;
+    const foe = g.civs.find(c => !c.human && c.alive && !c.dormant)!; foe.contact = true; foe.status = "war";
+    spawnShip(g, foe.id, "ai:corvette", dest.id, null);
+    const war = spawnShip(g, 0, "frigate", 0, earth.id);
+    auto(g, [war]);
+    end(g);
+    expect(war.sys).toBe(dest.id); expect(war.auto).toBe(true);
+    expect(g.battles.some(b => b.sys === dest.id)).toBe(true);
+
+    const home = newGame(8);
+    hull(home, "frigate", "kinetic"); learn(home, "hyperspace");
+    const sol = home.bodies.find(b => b.name === "Earth")!;
+    const post = home.systems[home.systems[0].lanes[0]]; post.owner = 0; post.seen = true; post.explored = true;
+    const enemy = home.civs.find(c => !c.human && c.alive && !c.dormant)!;
+    spawnShip(home, enemy.id, "ai:corvette", enemy.home, null);
+    const stay = spawnShip(home, 0, "frigate", 0, sol.id); stay.auto = true;
+    end(home);
+    expect(stay.sys).toBe(0); expect(stay.route.length).toBe(0); expect(stay.destBody).toBeNull();
+
+    const extra = spawnShip(home, 0, "frigate", 0, sol.id);
+    auto(home, [stay, extra]);
+    end(home);
+    expect(new Set([stay.sys, extra.sys])).toEqual(new Set([0, post.id]));
+  });
+
+  it("keeps colony automation, including autoColony, from doubling up", () => {
+    const g = newGame(3); learn(g, "enclosedAgriculture", "pressurizedHabitats"); hull(g, "colony");
+    const earth = g.bodies.find(b => b.name === "Earth")!, moon = g.bodies.find(b => b.name === "Moon")!, mars = g.bodies.find(b => b.name === "Mars")!;
+    moon.surveyed = true; mars.surveyed = true;
+    const a = spawnShip(g, 0, "colony", 0, earth.id), b = spawnShip(g, 0, "colony", 0, earth.id), c = spawnShip(g, 0, "colony", 0, earth.id);
+    expect(applyCommand(g, { type: "autoColony", ships: [a.id], on: true })).toBeNull();
+    auto(g, [b, c]);
+    end(g);
+    const dests = [a, b, c].map(s => s.destBody).filter((id): id is number => id !== null);
+    expect(new Set(dests).size).toBe(dests.length); expect(dests.length).toBeGreaterThanOrEqual(2);
+    expect([a, b, c].filter(s => s.destBody !== null).every(s => s.settle && s.auto)).toBe(true);
+    for (let t = 0; t < 5; t++) end(g);
+    expect(g.worlds[mars.world!]?.settlements.length).toBeGreaterThanOrEqual(1);
+    expect(moon.world).not.toBeNull();
+    expect(g.ships.filter(s => s.civ === 0 && s.design === "colony").length).toBe(0);
+  });
+
+  it("clears auto when a ship is given a manual order", () => {
+    const g = newGame(9);
+    hull(g, "probe"); hull(g, "colony"); hull(g, "builder"); hull(g, "frigate", "kinetic");
+    learn(g, "enclosedAgriculture", "pressurizedHabitats", "artificialWormholes");
+    const earth = g.bodies.find(b => b.name === "Earth")!, moon = g.bodies.find(b => b.name === "Moon")!, mars = g.bodies.find(b => b.name === "Mars")!;
+    moon.surveyed = true; mars.surveyed = true; g.stock.credits = 2000; g.stock.minerals = 2000;
+    const probe = spawnShip(g, 0, "probe", 0, earth.id), colony = spawnShip(g, 0, "colony", 0, earth.id), builder = spawnShip(g, 0, "builder", 0, moon.id), war = spawnShip(g, 0, "frigate", 0, earth.id);
+    auto(g, [probe, colony, builder, war]);
+    expect(applyCommand(g, { type: "moveShips", ships: [probe.id, war.id], sys: 0, body: mars.id })).toBeNull();
+    expect(probe.auto).toBe(false); expect(war.auto).toBe(false); expect(probe.destBody).toBe(mars.id);
+    expect(applyCommand(g, { type: "sendColonists", ships: [colony.id], body: mars.id })).toBeNull();
+    expect(colony.auto).toBe(false); expect(colony.settle).toBe(true);
+    expect(applyCommand(g, { type: "shipAction", ship: builder.id, action: "outpost" })).toBeNull();
+    expect(builder.auto).toBe(false); expect(moon.outpost).toBe(true);
+    end(g, 3);
+    expect(probe.auto).toBe(false); expect(probe.body).toBe(mars.id); expect(probe.destBody).toBeNull(); expect(probe.route.length).toBe(0);
+    expect(war.auto).toBe(false); expect(war.body).toBe(mars.id); expect(war.destBody).toBeNull();
+    expect(builder.auto).toBe(false); expect(builder.destBody).toBeNull(); expect(builder.route.length).toBe(0);
+    expect(g.systems[0].gate).toBe(false);
+  });
+});
+
+describe("early calendar pacing", () => {
+  it("advances the first 50 standard turns at one or two years each", () => {
+    expect(calendar(1, "standard")).toMatchObject({ year: 2026, era: "Modern Humanity" });
+    expect(calendar(24, "standard")).toMatchObject({ year: 2049, era: "Modern Humanity" });
+    expect(calendar(25, "standard")).toMatchObject({ year: 2050, era: "Space Age" });
+    let prev = 2026;
+    for (let t = 2; t <= 50; t++) {
+      const year = calendar(t, "standard").year, step = year - prev;
+      expect(step, `turn ${t}`).toBeGreaterThanOrEqual(1);
+      expect(step, `turn ${t}`).toBeLessThanOrEqual(2);
+      prev = year;
+    }
+    expect(calendar(50, "standard").year).toBe(2098);
+    expect(calendar(50, "standard").era).toBe("Space Age");
+    expect(calendar(51, "standard")).toMatchObject({ year: 2100, era: "Interplanetary Age" });
+    const passed = ERAS.slice(0, -1).reduce((sum, era) => sum + era.turns, 0);
+    expect(calendar(passed + 1, "standard").year).toBe(ERAS[ERAS.length - 1].from);
+    expect(calendar(1 + ERAS.reduce((sum, era) => sum + era.turns, 0), "standard").year).toBe(ERAS[ERAS.length - 1].to);
+  });
+});

@@ -55,7 +55,7 @@ export interface Ship {
   id: number; civ: number; design: string; hp: number;
   sys: number; body: number | null; route: Hop[]; eta: number; transit: boolean;
   destBody: number | null; inSysEta: number;
-  /** Colony ships: found a settlement on arrival; auto picks its own destination. */
+  /** Colony ships found a settlement on arrival. auto lets any player ship choose its own orders. */
   settle?: boolean; auto?: boolean;
 }
 export interface Civ {
@@ -78,6 +78,7 @@ export type Command =
   | { type: "moveShips"; ships: number[]; sys: number; body: number | null }
   | { type: "sendColonists"; ships: number[]; body: number }
   | { type: "autoColony"; ships: number[]; on: boolean }
+  | { type: "autoShip"; ships: number[]; on: boolean }
   | { type: "shipAction"; ship: number; action: "colonize" | "outpost" | "gate" | "scrap" }
   | { type: "startMega"; sys: number; body: number | null; mega: string }
   | { type: "saveDesign"; design: ShipDesign }

@@ -44,7 +44,7 @@ describe("world and galaxy generation", () => {
 describe("hex maths and calendar", () => {
   it("maps tile centres back to their tile", () => { for (let id = 0; id < 56 * 36; id += 7) { const [x, z] = tileCenter(id % 56, Math.floor(id / 56), 56, 36); expect(worldToTile(x, z, 56, 36)).toBe(id); expect(worldToTile(x + 0.4, z - 0.3, 56, 36)).toBe(id); } });
   it("neighbours are one step apart", () => { for (const id of [0, 57, 600, 2015]) for (const n of neighbors(id, 56, 36)) expect(hexDistance(id, n, 56)).toBe(1); });
-  it("starts in 2026, never runs backwards and reaches about a million years", () => { expect(calendar(1, "standard").year).toBe(2026); let last = 0; for (let t = 1; t <= 451; t++) { const y = calendar(t, "standard").year; expect(y).toBeGreaterThanOrEqual(last); last = y; } expect(calendar(451, "standard").year).toBe(1002026); });
+  it("starts in 2026, never runs backwards and reaches about a million years", () => { expect(calendar(1, "standard").year).toBe(2026); let last = 0; for (let t = 1; t <= 456; t++) { const y = calendar(t, "standard").year; expect(y).toBeGreaterThanOrEqual(last); last = y; } expect(calendar(456, "standard").year).toBe(1002026); });
 });
 describe("research", () => {
   it("has a consistent technology web", () => { for (const t of TECH_LIST) for (const p of t.pre) { expect(TECHS[p], `${t.id} needs ${p}`).toBeDefined(); expect(TECHS[p].tier).toBeLessThanOrEqual(t.tier); } });
