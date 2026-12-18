@@ -8,7 +8,7 @@ import { diplomacyAction } from "../diplomacy/diplomacy";
 import { resolveEvent } from "../events/events";
 import { lacking } from "../../data/advice";
 import { neighbors } from "../hex";
-import type { Command, GameState, World } from "../types";
+import type { Command, GameState, QueueItem, World } from "../types";
 
 /** Credits to finish the first item in a queue at once. */
 export const rushCost = (remaining: number) => Math.ceil(Math.max(0, remaining) * 2.5);
@@ -29,6 +29,15 @@ export function tileBuyer(w: World, tile: number): number | null {
 }
 
 export const MAX_QUEUE = 5;
+/** Minerals returned when a queued project is cancelled. The amount stored on the item wins, so a later change in price cannot mint minerals. */
+export function refundFor(g: GameState, world: World, item: QueueItem, density = 1): number {
+  if (typeof item.minerals === "number") return item.minerals;
+  if (item.kind === "district" && item.district) return districtCost(item.district, empireMods(g), SPEED_COST[g.speed]).minerals;
+  if (item.kind === "upgrade") return upgradeCost(density, empireMods(g), SPEED_COST[g.speed]).minerals;
+  if (item.kind === "settler") return SETTLER.minerals;
+  const elevator = g.systems[g.bodies[world.body].system].megas.some(m => m.id === "spaceElevator" && m.stage > 0) ? 0.75 : 1;
+  return Math.round(shipCost(g, item.design ?? "", empireMods(g)).minerals * elevator);
+}
 /** Applies one player or AI action. Returns an error message, or null if it was accepted and logged. */
 export function applyCommand(g: GameState, c: Command): string | null {
   const settlement = (world: number, id: number) => { const w = g.worlds[world]; return w && w.owner === 0 ? w.settlements[id] ?? null : null; };
@@ -40,21 +49,21 @@ export function applyCommand(g: GameState, c: Command): string | null {
       if (w.settlements.some(o => o.queue.some(q => q.tile === c.tile))) return "Something is already planned for that tile.";
       if (!districtAllowed(w, c.tile, c.district, g.research.known)) return "That district cannot be built there.";
       const cost = districtCost(c.district, empireMods(g), SPEED_COST[g.speed]); if (g.stock.minerals < cost.minerals) return lacking("minerals", `${DISTRICTS[c.district].name} needs ${cost.minerals} minerals and you have ${Math.floor(g.stock.minerals)}.`);
-      g.stock.minerals -= cost.minerals; s.queue.push({ kind: "district", district: c.district, tile: c.tile, label: DISTRICTS[c.district].name, progress: 0, cost: cost.production }); break; }
+      g.stock.minerals -= cost.minerals; s.queue.push({ kind: "district", district: c.district, tile: c.tile, label: DISTRICTS[c.district].name, progress: 0, cost: cost.production, minerals: cost.minerals }); break; }
     case "queueShip": {
       const w = g.worlds[c.world], s = settlement(c.world, c.settlement); if (!s) return "No such settlement."; if (s.queue.length >= MAX_QUEUE) return "The construction queue is full.";
       if (!w.tiles.some(t => t.owner === s.id && t.district === "aerospace")) return "This settlement needs a Spaceport to build ships.";
       const d = g.designs.find(x => x.id === c.design); if (!d) return "No such ship design."; if (!knows(g, HULLS[d.hull].requires)) return "That hull is not researched.";
       const elevator = g.systems[g.bodies[w.body].system].megas.some(m => m.id === "spaceElevator" && m.stage > 0) ? 0.75 : 1, base = shipCost(g, d.id, empireMods(g)), cost = { production: Math.round(base.production * elevator * SPEED_COST[g.speed]), minerals: Math.round(base.minerals * elevator) };
       if (g.stock.minerals < cost.minerals) return lacking("minerals", `${d.name} needs ${cost.minerals} minerals and you have ${Math.floor(g.stock.minerals)}.`);
-      g.stock.minerals -= cost.minerals; s.queue.push({ kind: "ship", design: d.id, label: d.name, progress: 0, cost: cost.production }); break; }
+      g.stock.minerals -= cost.minerals; s.queue.push({ kind: "ship", design: d.id, label: d.name, progress: 0, cost: cost.production, minerals: cost.minerals }); break; }
     case "queueSettler": {
       const w = g.worlds[c.world], s = settlement(c.world, c.settlement); if (!s) return "No such settlement."; if (s.queue.length >= MAX_QUEUE) return "The construction queue is full.";
       const why = settlerBlocked(g, w, s); if (why) return why; if (g.stock.minerals < SETTLER.minerals) return lacking("minerals", `Settlers need ${SETTLER.minerals} minerals and you have ${Math.floor(g.stock.minerals)}.`);
-      g.stock.minerals -= SETTLER.minerals; s.queue.push({ kind: "settler", label: "Settlers", progress: 0, cost: Math.round(SETTLER.production * SPEED_COST[g.speed]) }); break; }
+      g.stock.minerals -= SETTLER.minerals; s.queue.push({ kind: "settler", label: "Settlers", progress: 0, cost: Math.round(SETTLER.production * SPEED_COST[g.speed]), minerals: SETTLER.minerals }); break; }
     case "cancelQueue": {
-      const s = settlement(c.world, c.settlement), item = s?.queue[c.index]; if (!s || !item) return "Nothing to cancel.";
-      g.stock.minerals += item.kind === "district" ? districtCost(item.district!, empireMods(g), SPEED_COST[g.speed]).minerals : item.kind === "upgrade" ? upgradeCost(s.density ?? 1, empireMods(g), SPEED_COST[g.speed]).minerals : item.kind === "settler" ? SETTLER.minerals : shipCost(g, item.design!, empireMods(g)).minerals; s.queue.splice(c.index, 1); break; }
+      const w = g.worlds[c.world], s = settlement(c.world, c.settlement), item = s?.queue[c.index]; if (!w || !s || !item) return "Nothing to cancel.";
+      g.stock.minerals += refundFor(g, w, item, s.density ?? 1); s.queue.splice(c.index, 1); break; }
     case "setGovernor": { const s = settlement(c.world, c.settlement); if (!s) return "No such settlement."; s.governor = { mode: c.mode, focus: c.focus }; break; }
     case "moveShips": {
       const ships = c.ships.map(id => g.ships.find(s => s.id === id && s.civ === 0)).filter(Boolean); if (!ships.length) return "No ships selected.";

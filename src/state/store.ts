@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { applyCommand } from "../engine/commands/commands";
 import { newGame, type GameOptions } from "../engine/simulation";
-import { fromSave, toSave } from "../engine/persistence/save";
+import { fromSave, isRecoverySave, toSave } from "../engine/persistence/save";
 import type { Command, DistrictId, GameState } from "../engine/types";
 import { idbGet, idbSet } from "./db";
 import { explorationReach, updateSensors } from "../engine/space/space";
@@ -18,7 +18,7 @@ interface Store {
   scale: Scale; world: number; system: number; fade: number; altitude: number; altitudeGoal: number | null;
   selectedTile: number | null; hoverTile: number | null; selectedBody: number | null; selectedSystem: number | null; selectedShips: number[]; moveMode: boolean;
   panel: Panel; placing: DistrictId | null; layer: Layer; focus: Focus | null; cityTab: "districts" | "ships" | "governor";
-  toast: { text: string; n: number } | null; lowQuality: boolean; largeText: boolean; savedAt: string | null; seenVictories: number; launchFx: number;
+  toast: { text: string; n: number } | null; lowQuality: boolean; largeText: boolean; savedAt: string | null; seenVictories: number; launchFx: number; recoverySave: boolean;
   dispatch(c: Command): boolean;
   goTo(scale: Scale, id?: number): void;
   setAltitude(n: number, keepGoal?: boolean): void;
@@ -26,18 +26,18 @@ interface Store {
   setPanel(p: Panel): void; setPlacing(d: DistrictId | null): void; setLayer(l: Layer): void;
   focusTile(tile: number, zoom?: boolean): void; focusPoint(x: number, z: number, zoom?: boolean): void; say(text: string): void;
   setLowQuality(v: boolean): void; setLargeText(v: boolean): void; ackVictories(): void;
-  startNew(seed: number, opts?: GameOptions): void; startScenario(kind: string): void; save(slot?: string): Promise<void>; load(slot?: string): Promise<boolean>;
+  startNew(seed: number, opts?: GameOptions): void; startScenario(kind: string): void; save(slot?: string, snapshot?: GameState): Promise<void>; load(slot?: string): Promise<boolean>;
 }
 let counter = 0;
 export const useGame = create<Store>((set, get) => ({
   game: newGame(2026), scale: "surface", world: 0, system: 0, fade: 0, altitude: ALTITUDE_JUMP.surface, altitudeGoal: null,
   selectedTile: null, hoverTile: null, selectedBody: null, selectedSystem: null, selectedShips: [], moveMode: false,
-  panel: null, placing: null, layer: "none", focus: null, cityTab: "districts", toast: null, lowQuality: false, largeText: false, savedAt: null, seenVictories: 0, launchFx: 0,
+  panel: null, placing: null, layer: "none", focus: null, cityTab: "districts", toast: null, lowQuality: false, largeText: false, savedAt: null, seenVictories: 0, launchFx: 0, recoverySave: false,
   dispatch(c) {
     const before = get().game, next = structuredClone(before), err = applyCommand(next, c);
     if (err) { get().say(err); sfx("error"); return false; }
     const patch: Partial<Store> = { game: next };
-    if (c.type === "endTurn") { sfx("turn"); if (next.stats.launchTurn === before.turn && next.stats.launchTurn !== before.stats.launchTurn) { patch.launchFx = ++counter; sfx("launch"); } void get().save("autosave"); }
+    if (c.type === "endTurn") { sfx("turn"); if (next.stats.launchTurn === before.turn && next.stats.launchTurn !== before.stats.launchTurn) { patch.launchFx = ++counter; sfx("launch"); } void get().save("autosave", next); }
     else sfx(c.type === "setResearch" || c.type === "queueDistrict" || c.type === "queueShip" ? "confirm" : "click");
     if (next.event && !before.event) sfx("alert");
     patch.selectedShips = get().selectedShips.filter(id => next.ships.some(s => s.id === id && s.civ === 0));
@@ -69,7 +69,14 @@ export const useGame = create<Store>((set, get) => ({
   setLowQuality: v => set({ lowQuality: v }), setLargeText: v => set({ largeText: v }), ackVictories: () => set({ seenVictories: get().game.victories.length }),
   startNew(seed, opts) { set({ game: newGame(seed, opts), scale: "surface", world: 0, system: 0, altitude: ALTITUDE_JUMP.surface, altitudeGoal: null, fade: ++counter, selectedTile: null, selectedBody: null, selectedSystem: null, selectedShips: [], placing: null, panel: null, seenVictories: 0 }); },
   startScenario(kind) { const g = makeScenario(kind); const cap = zoomCeiling(explorationReach(g)); set({ game: g, scale: "galaxy", world: 0, system: 0, altitude: Math.min(ALTITUDE_JUMP.galaxy, cap), altitudeGoal: null, fade: ++counter, selectedTile: null, selectedBody: null, selectedSystem: 0, selectedShips: [], placing: null, panel: null, seenVictories: g.victories.length }); get().say("Scenario loaded. You are looking at the galaxy map."); },
-  async save(slot = "manual") { const now = new Date().toISOString(), ok = await idbSet(slot, toSave(get().game, now)); if (slot === "manual") get().say(ok ? "Game saved." : "Could not save in this browser."); if (ok) set({ savedAt: now }); },
+  async save(slot = "manual", snapshot) {
+    const game = snapshot ?? get().game;
+    // Losing Earth used to overwrite the only autosave with the defeated turn, so "Load the autosave" reopened the defeat screen.
+    if (slot === "autosave" && game.defeated) { set({ recoverySave: isRecoverySave(await idbGet("autosave")) }); return; }
+    const now = new Date().toISOString(), ok = await idbSet(slot, toSave(game, now));
+    if (slot === "manual") get().say(ok ? "Game saved." : "Could not save in this browser.");
+    if (ok) set({ savedAt: now, ...(slot === "autosave" ? { recoverySave: true } : {}) });
+  },
   async load(slot = "manual") {
     const raw = (await idbGet(slot)) ?? (slot === "manual" ? await idbGet("autosave") : null), g = fromSave(raw);
     if (!g) { get().say("No saved game found, or it comes from an older version."); return false; }

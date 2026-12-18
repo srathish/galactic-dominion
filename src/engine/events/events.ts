@@ -5,6 +5,18 @@ import type { GameState } from "../types";
 export interface EventChoice { label: string; note: string; can?: (g: GameState) => boolean; run: (g: GameState, data: number) => void; }
 export interface EventDef { id: string; title: string; text: (g: GameState, data: number) => string; when?: (g: GameState) => boolean; choices: EventChoice[]; }
 const colonies = (g: GameState) => g.worlds.reduce((a, w) => a + (w.owner === 0 ? w.settlements.length : 0), 0);
+/** Give a civilization its home system back, including the worlds and bodies conquest had just taken. Setting only the system left the homeworld marked as yours. */
+function restoreHomeSystem(g: GameState, civId: number) {
+  const c = g.civs[civId]; if (!c) return;
+  const sys = g.systems[c.home]; if (!sys) return;
+  sys.owner = civId; c.alive = true;
+  for (const id of sys.bodies) {
+    if (id === 0) continue;
+    const b = g.bodies[id]; if (!b) continue;
+    if (b.owner === 0) b.owner = civId;
+    if (b.world !== null) { const w = g.worlds[b.world]; if (w && w.owner === 0) w.owner = civId; }
+  }
+}
 /** Events come from the state of the simulation and always offer a choice. */
 export const EVENTS: EventDef[] = [
   { id: "asteroid", title: "Asteroid on a collision course", when: g => g.turn >= 8, text: () => "Astronomers have found a 400-metre asteroid that will strike Earth within the decade. There is time to act.",
@@ -65,8 +77,8 @@ export const EVENTS: EventDef[] = [
   { id: "conquest", title: "A homeworld has fallen", text: (g, d) => `You hold the home system of ${g.civs[d].name}. What becomes of them?`,
     choices: [
       { label: "Annex everything", note: "All their systems become yours. -12 stability.", run: (g, d) => { takeCivWorlds(g, d, 0); g.civs[d].alive = false; g.ships = g.ships.filter(x => x.civ !== d); g.stability -= 12; note(g, `${g.civs[d].name} has been annexed.`); } },
-      { label: "Install a puppet government", note: "They become your vassal and pay tribute.", run: (g, d) => { const c = g.civs[d]; c.status = "vassal"; c.treaties.trade = true; c.trust = 0; g.systems[c.home].owner = d; for (const b of g.systems[c.home].bodies) if (g.bodies[b].owner === 0 && g.bodies[b].world === null && b !== 0) g.bodies[b].owner = d; } },
-      { label: "Release them", note: "Peace, +40 trust and +100 influence.", run: (g, d) => { const c = g.civs[d]; c.status = "peace"; c.trust = Math.max(c.trust, 0) + 40; g.systems[c.home].owner = d; g.stock.influence += 100; } }] }
+      { label: "Install a puppet government", note: "They become your vassal and pay tribute.", run: (g, d) => { const c = g.civs[d]; c.status = "vassal"; c.treaties.trade = true; c.trust = 0; restoreHomeSystem(g, d); } },
+      { label: "Release them", note: "Peace, +40 trust and +100 influence.", run: (g, d) => { const c = g.civs[d]; c.status = "peace"; c.trust = Math.max(c.trust, 0) + 40; g.stock.influence += 100; restoreHomeSystem(g, d); } }] }
 ];
 export const EVENT_BY_ID: Record<string, EventDef> = Object.fromEntries(EVENTS.map(e => [e.id, e]));
 /** Raises at most one new event per turn, and never while another is waiting for an answer. */

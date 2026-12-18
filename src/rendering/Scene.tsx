@@ -11,7 +11,7 @@ import { Clouds, developedKey, Nature, Rivers, Roads, Terrain, Water } from "./W
 import { CityLabels, LaunchFx, Overlays, Settlements } from "./Civilization";
 import { GalaxyScene, SystemScene } from "./Space";
 import { LabelProjector } from "./labels";
-import { altitudeDistance, contentScale, lodBlend, systemCenterT, zoomCeiling, zoomFrame } from "./zoom";
+import { altitudeDistance, contentScale, lodBlend, pinchAltitudeDelta, systemCenterT, zoomCeiling, zoomFrame } from "./zoom";
 
 type Controls = { target: THREE.Vector3; update(): void; minDistance: number; maxDistance: number };
 const SKY: Record<WorldKind, string> = { terran: "#a9c6e2", ring: "#a9c6e2", ocean: "#9cc4e4", barren: "#04060b", desert: "#d7b089", ice: "#cfe0ee", volcanic: "#3a221c", toxic: "#a3ad6c" };
@@ -50,14 +50,37 @@ function CameraRig({ resetKey, start, offset, halfW, halfH, resolve }: RigProps)
   }, []);
   useEffect(() => {
     const el = gl.domElement;
+    let pinch = 0;
+    const gap = (e: TouchEvent) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const st = useGame.getState();
       const step = Math.min(0.16, Math.abs(e.deltaY) / 650) || 0.06;
       st.setAltitude(st.altitude + Math.sign(e.deltaY) * step);
     };
+    // MapControls keeps enableZoom off so its dolly cannot fight the altitude lock. A two-finger pinch writes altitude directly.
+    const onTouchStart = (e: TouchEvent) => { if (e.touches.length === 2) pinch = gap(e); };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 2 || pinch <= 0) return;
+      e.preventDefault();
+      const dist = gap(e), step = pinchAltitudeDelta(pinch, dist); pinch = dist;
+      if (step === 0) return;
+      const st = useGame.getState();
+      st.setAltitude(st.altitude + step);
+    };
+    const onTouchEnd = (e: TouchEvent) => { if (e.touches.length < 2) pinch = 0; };
     el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    el.addEventListener("touchend", onTouchEnd);
+    el.addEventListener("touchcancel", onTouchEnd);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchEnd);
+    };
   }, [gl]);
   useEffect(() => {
     if (!controls || started.current === resetKey) return;

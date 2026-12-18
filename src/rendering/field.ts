@@ -104,4 +104,6 @@ export function disposeMesh(mesh: THREE.Object3D | null | undefined) {
   m.geometry?.dispose?.();
   const mat = m.material as THREE.Material | THREE.Material[] | undefined;
   if (Array.isArray(mat)) mat.forEach(x => x.dispose()); else mat?.dispose?.();
+  // InstancedMesh.dispose frees the instance buffer. Object3D.dispose does not free geometry or materials.
+  mesh.dispose?.();
 }

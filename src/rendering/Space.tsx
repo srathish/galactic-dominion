@@ -22,6 +22,7 @@ function bodyTexture(b: Body, w: World | null): THREE.CanvasTexture {
 }
 export function Starfield() {
   const geo = useMemo(() => { const pos: number[] = []; for (let i = 0; i < 2600; i++) { const u = hash2(i, 1, 9) * 2 - 1, a = hash2(i, 2, 9) * 6.283, r = Math.sqrt(1 - u * u); pos.push(r * Math.cos(a) * 420, u * 420, r * Math.sin(a) * 420); } const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); return g; }, []);
+  useEffect(() => () => { geo.dispose(); }, [geo]);
   return <points geometry={geo}><pointsMaterial color="#cfe0ff" size={1.3} sizeAttenuation={false} transparent opacity={0.8} depthWrite={false} fog={false} /></points>;
 }
 const orbitR = (b: Body) => 7 + b.orbit * 4.4, bodyR = (b: Body) => (b.type === "gas" ? 1.9 : b.type === "belt" ? 0 : 0.55 + b.size * 0.22);

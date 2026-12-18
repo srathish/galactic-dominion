@@ -5,7 +5,7 @@ import { calendar, formatYear } from "../engine/calendar/calendar";
 import { MARKET_RATE } from "../engine/commands/commands";
 import { civPower, civSystems, DIPLO_ACTIONS, effectiveTrust, peacePrice, playerPower } from "../engine/diplomacy/diplomacy";
 import { canGoInterstellar, inSystemTurns, knows, sensorRange, shipStats } from "../engine/space/space";
-import { cultureGoal, VICTORIES } from "../engine/victory/victory";
+import { cultureGoal, DIPLOMATIC_MIN_TURN, VICTORIES } from "../engine/victory/victory";
 import { GALAXY_SIZES, type GalaxyShape } from "../engine/generation/galaxy";
 import { SCENARIOS } from "../engine/simulation/scenario";
 import { BODY, CIVS, DEFENSES, DISCOVERIES, EVOLUTIONS, GOVERNMENTS, HULLS, MEGAS, WEAPONS } from "../data/space";
@@ -22,7 +22,7 @@ function Empire({ game }: { game: GameState }) {
   const megasDone = game.systems.flatMap(s => (s.owner === 0 ? s.megas.filter(m => m.done) : [])), rivals = game.civs.filter(c => !c.human && !c.dormant && c.key !== "voidborn");
   const progress: Record<string, string> = {
     domination: `${rivals.filter(c => !c.alive || c.status === "vassal").length} of ${rivals.length} civilizations subdued`, scientific: knows(game, "unifiedTheory") ? "Done" : `${game.research.known.length} technologies known`,
-    economic: knows(game, "galacticMarkets") ? `${game.econLead} of 30 turns in the lead` : "Needs Galactic markets", diplomatic: game.council.formed ? `Next Council vote on turn ${game.council.nextVote}` : "No Council yet: meet three civilizations",
+    economic: knows(game, "galacticMarkets") ? `${game.econLead} of 30 turns in the lead` : "Needs Galactic markets", diplomatic: game.council.formed ? `${game.council.leader === 0 ? "You lead the Council" : "Not leading"}. Next vote on turn ${game.council.nextVote}. 60% of the vote, from turn ${DIPLOMATIC_MIN_TURN}${game.turn < DIPLOMATIC_MIN_TURN ? ` (${DIPLOMATIC_MIN_TURN - game.turn} to go)` : ""}` : "No Council yet: meet three civilizations",
     cultural: `${fmt(game.stock.culture)} of ${fmt(cultureGoal(game))} culture`, ascension: game.evolution && game.evolution !== "traditional" ? `${game.ascension.toFixed(0)}% transformed` : "Choose an ascension path first",
     megastructure: `${megasDone.length} of 3 finished${megasDone.some(m => m.id === "dysonSphere") ? "" : ", no Dyson sphere yet"}`, dimensional: megasDone.some(m => m.id === "genesisGate") ? "Done" : "Needs the Genesis gate", survival: game.crisis.defeated ? "Done" : game.crisis.active ? "The Voidborn are here" : "No crisis yet"
   };
@@ -79,7 +79,7 @@ function Diplomacy({ game }: { game: GameState }) {
   return (
     <Modal title="Diplomacy" wide>
       {!translate && <p className="advice">You can talk, give gifts and fight, but treaties need Universal translation. Research it in the Culture and Diplomacy row.</p>}
-      <p className="muted">{game.council.formed ? `Galactic Council: ${game.council.leader === null ? "no leader yet" : game.council.leader === 0 ? "you lead it" : game.civs[game.council.leader].name + " leads it"}. Next vote on turn ${game.council.nextVote}. You need 60% of the vote, weighted by star systems; civilizations that trust you above 30 vote for you.` : "A Galactic Council forms once you have met three civilizations."}</p>
+      <p className="muted">{game.council.formed ? `Galactic Council: ${game.council.leader === null ? "no leader yet" : game.council.leader === 0 ? "you lead it" : game.civs[game.council.leader].name + " leads it"}. Next vote on turn ${game.council.nextVote}. You need 60% of the vote, weighted by star systems, and the Council will not elect you before turn ${DIPLOMATIC_MIN_TURN}. Civilizations that trust you above 30 vote for you.` : `A Galactic Council forms once you have met three civilizations. Leading it with 60% of the vote from turn ${DIPLOMATIC_MIN_TURN} is a diplomatic victory.`}</p>
       <div className="civs">{met.map(c => { const trust = effectiveTrust(game, c), def = CIVS.find(d => d.key === c.key), power = civPower(game, c);
         return (
           <div key={c.id} className={"civ" + (open === c.id ? " open" : "")}>
@@ -174,7 +174,7 @@ export function Panels({ game }: { game: GameState }) {
   if (panel === "diplomacy") return <Diplomacy game={game} />; if (panel === "military") return <Military game={game} />; if (panel === "exploration") return <Exploration game={game} />; if (panel === "system") return <SystemMenu game={game} />;
   if (panel === "help") return (
     <Modal title="Controls">
-      <dl className="kv keys"><dt>Drag, or W A S D</dt><dd>Move the camera</dd><dt>Mouse wheel or pinch</dt><dd>Zoom continuously, from the surface out through orbit and the star system to the stars you have discovered</dd><dt>Right or middle drag, Q and E</dt><dd>Rotate and tilt</dd><dt>Click</dt><dd>Select a tile, city, world or star</dd><dt>Double-click</dt><dd>Fly to a tile, land on a world, or enter a star system</dd><dt>Space</dt><dd>End turn</dd><dt>R</dt><dd>Technology web</dd><dt>G</dt><dd>Galaxy map</dd><dt>Escape</dt><dd>Cancel, close, deselect, then go up one scale</dd></dl>
+      <dl className="kv keys"><dt>Drag, or W A S D</dt><dd>Move the camera</dd><dt>Mouse wheel or two-finger pinch</dt><dd>Zoom continuously, from the surface out through orbit and the star system to the stars you have discovered</dd><dt>Right or middle drag, Q and E</dt><dd>Rotate and tilt</dd><dt>Click</dt><dd>Select a tile, city, world or star</dd><dt>Double-click</dt><dd>Fly to a tile, land on a world, or enter a star system</dd><dt>Space</dt><dd>End turn</dd><dt>R</dt><dd>Technology web</dd><dt>G</dt><dd>Galaxy map</dd><dt>Escape</dt><dd>Cancel, close, deselect, then go up one scale</dd></dl>
       <p>The bar under the resources jumps between the galaxy, the current star system and a world's surface. The scroll wheel moves through the same journey without a cut. Unexplored space stays dark. Ships are built in cities with a Spaceport and are ordered from the system and galaxy views: tick a ship, press Move, click a destination.</p>
       <p>The goal box above the minimap always shows the next thing to try.</p>
     </Modal>);
