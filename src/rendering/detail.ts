@@ -52,7 +52,7 @@ export function groundDetail<T extends THREE.Material>(mat: T): T {
         float bare = smoothstep(0.5, 0.85, n2 * 0.6 + n3 * 0.4) * green;
         c = mix(c, vec3(0.3, 0.23, 0.13), bare * 0.22);
         float rocky = 1.0 - green;
-        diffuseColor.rgb = c * (1.0 + n1 * 0.07 + n2 * 0.08 + n3 * (0.07 + rocky * 0.05) + n4 * 0.06);
+        diffuseColor.rgb = c * (1.0 + n1 * 0.07 + n2 * 0.08 + n3 * (0.05 + rocky * 0.05) + n4 * 0.025);
       }`)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
       {
@@ -61,7 +61,7 @@ export function groundDetail<T extends THREE.Material>(mat: T): T {
         vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition);
         vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx); float det = dot(dpx, r1);
         vec3 grad = sign(det) * (dFdx(bh) * r1 + dFdy(bh) * r2);
-        normal = normalize(abs(det) * normal - grad * 0.045);
+        normal = normalize(abs(det) * normal - grad * 0.025);
       }`);
   });
 }

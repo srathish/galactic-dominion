@@ -191,8 +191,8 @@ export function Nature({ field, game, devKey }: { field: Field; game: GameState;
       };
       if (t.terrain === "forest" || t.terrain === "jungle") scatter(t.terrain === "jungle" ? 24 : 22, 100, (x, y, z, i) => tree(x, y, z, i, 200));
       else if (t.terrain === "grassland" || t.terrain === "plains" || (t.terrain === "hills" && alive)) scatter(R(t.id, 9) < 0.5 ? 2 : 0, 300, (x, y, z, i) => tree(x, y, z, i, 400));
-      if (t.terrain === "hills") scatter(3, 700, (x, y, z, i) => { const r = 0.1 + R(t.id, 710 + i) * 0.14; crag.push({ p: [x, y + r * 0.2, z], s: [r * 2, r * (1.4 + R(t.id, 720 + i)), r * 2], ry: R(t.id, 730 + i) * 6.28, c: new THREE.Color(R(t.id, 740 + i) < 0.5 ? "#8c877b" : "#9d8f70").offsetHSL(0, 0, (R(t.id, 750 + i) - 0.5) * 0.1) }); });
-      if (t.terrain === "mountains") scatter(4, 560, (x, y, z, i) => { const r = 0.12 + R(t.id, 570 + i) * 0.12; crag.push({ p: [x, y + r * 0.1, z], s: [r * 2, r * 1.5, r * 2], ry: R(t.id, 580 + i) * 6.28, c: new THREE.Color("#857e70").offsetHSL(0, 0, (R(t.id, 590 + i) - 0.5) * 0.12) }); });
+      if (t.terrain === "hills") scatter(2, 700, (x, y, z, i) => { const r = 0.06 + R(t.id, 710 + i) * 0.09; crag.push({ p: [x, y + r * 0.2, z], s: [r * 2, r * (1.4 + R(t.id, 720 + i)), r * 2], ry: R(t.id, 730 + i) * 6.28, c: new THREE.Color(R(t.id, 740 + i) < 0.5 ? "#8c877b" : "#9d8f70").offsetHSL(0, 0, (R(t.id, 750 + i) - 0.5) * 0.1) }); });
+      if (t.terrain === "mountains") scatter(3, 560, (x, y, z, i) => { const r = 0.09 + R(t.id, 570 + i) * 0.1; crag.push({ p: [x, y + r * 0.1, z], s: [r * 2, r * 1.5, r * 2], ry: R(t.id, 580 + i) * 6.28, c: new THREE.Color("#857e70").offsetHSL(0, 0, (R(t.id, 590 + i) - 0.5) * 0.12) }); });
       if (t.terrain === "mountains") scatter(3, 500, (x, y, z, i) => {
         const h = 0.9 + R(t.id, 520 + i) * 1.1, w = 0.75 + R(t.id, 530 + i) * 0.45, ry = R(t.id, 540 + i) * 6.28;
         peak.push({ p: [x, y + h / 2 - 0.15, z], s: [w, h, w], ry, c: new THREE.Color("#7b7268").offsetHSL(0, 0, (R(t.id, 550 + i) - 0.5) * 0.1) });
