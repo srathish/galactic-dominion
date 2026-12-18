@@ -5,7 +5,7 @@ import { BODY, DEFENSES, HULLS, MEGAS, STAR, WEAPONS } from "../data/space";
 import { shipStats } from "../engine/space/space";
 import { DISTRICTS } from "../data/districts";
 import { TERRAIN } from "../data/terrain";
-import type { Body, GameState, StarSystem, World } from "../engine/types";
+import type { Body, GameState, Ship, StarSystem, World } from "../engine/types";
 
 /** Pointer handlers for a 3D object: show its tooltip while hovered. */
 export function hoverTip(make: () => Tip | null) {
@@ -103,4 +103,14 @@ export function districtTip(id: string, cost: { production: number; minerals: nu
 export function buttonTip(make: () => Tip) {
   const show = () => useGame.getState().setTip(make()), hide = () => useGame.getState().setTip(null);
   return { onMouseEnter: show, onMouseLeave: hide, onFocus: show, onBlur: hide };
+}
+
+/** What a ship on the map is: whose it is, what it does, where it is headed. */
+export function fleetShipTip(g: GameState, ship: Ship): Tip {
+  const st = shipStats(g, ship), hull = HULLS[st.hull], design = g.designs.find(d => d.id === ship.design), mine = ship.civ === 0;
+  const lines = [ROLE_DOES[hull.role] ?? hull.note];
+  if (hull.role === "war") lines.push(`Hull ${Math.round(ship.hp)} of ${st.maxHp}, attack ${Math.round(st.atk)}.`);
+  if (ship.destBody !== null) lines.push(`Heading to ${g.bodies[ship.destBody].name}.`); else if (ship.body !== null) lines.push(`At ${g.bodies[ship.body].name}${mine && !ship.auto ? ", waiting for orders" : ""}.`);
+  if (mine) lines.push(ship.auto ? "On Auto. Click to select it." : "Click to select it and give orders.");
+  return { title: `${design?.name ?? hull.name}${mine ? "" : ` (${g.civs[ship.civ]?.name ?? "unknown"})`}`, kind: mine ? "Your ship" : "Foreign ship", lines };
 }

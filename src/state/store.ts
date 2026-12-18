@@ -61,7 +61,8 @@ export const useGame = create<Store>((set, get) => ({
     else if (scale === "system") { system = id ?? system; if (!g.systems[system].explored) { st.say("Send a ship there first to chart that system."); return; } set({ focusSystem: system, focusBody: system === st.system ? st.focusBody : null }); }
     const cap = zoomCeiling(explorationReach(g));
     const altitudeGoal = scale === "galaxy" ? Math.min(ALTITUDE_JUMP.galaxy, cap) : ALTITUDE_JUMP[scale];
-    sfx("whoosh"); set({ scale, world, system, altitudeGoal, fade: ++counter, ...(scale === "surface" ? { focusBody: g.worlds[world].body } : {}), selectedTile: null, hoverTile: null, placing: null, moveMode: false, selectedBody: scale === "system" ? st.selectedBody : null, selectedSystem: scale === "galaxy" ? system : st.selectedSystem });
+    sfx("whoosh"); set({ scale, world, system, altitudeGoal, fade: ++counter, // a jump to a place uses that place, not whatever the cursor last pointed at on the way
+      ...(scale === "surface" ? { focusBody: g.worlds[world].body, focusSystem: system } : scale === "system" ? { focusSystem: system } : {}), selectedTile: null, hoverTile: null, placing: null, moveMode: false, selectedBody: scale === "system" ? st.selectedBody : null, selectedSystem: scale === "galaxy" ? system : st.selectedSystem });
     if (scale === "surface") { const cap = g.worlds[world].settlements[0]; if (cap) get().focusTile(cap.tile, false); }
   },
   select: tile => set({ selectedTile: tile }),
