@@ -13,13 +13,17 @@ export function ShipsDrawer({ game }: { game: GameState }) {
   const kinds = (list: Ship[]) => { const n = new Map<string, number>(); for (const s of list) { const name = designOf(game, s.design).name; n.set(name, (n.get(name) ?? 0) + 1); } return [...n].map(([k, v]) => (v > 1 ? v + " × " : "") + k).join(", "); };
   const doing = (s: Ship) => s.transit || s.route.length ? `${s.route.reduce((a, h) => a + h.turns, 0) - (s.route[0]?.turns ?? 0) + s.eta} turns left` : s.destBody !== null ? `heading to ${game.bodies[s.destBody].name}, ${s.inSysEta} turn${s.inSysEta === 1 ? "" : "s"}` : s.auto ? "automatic" : "idle";
   const show = (list: Ship[]) => { const s = list[0]; st.goTo(s.sys === 0 && !s.transit ? "system" : "galaxy", s.sys === 0 && !s.transit ? 0 : undefined); const u = useGame.getState(); u.selectSystem(s.sys); if (s.body !== null && !s.transit) u.selectBody(s.body); u.selectShips(list.filter(x => !x.transit).map(x => x.id)); const sys = game.systems[s.sys]; if (u.scale === "galaxy") u.focusPoint(sys.x, sys.y, false); };
+  const allAuto = mine.length > 0 && mine.every(s => s.auto);
+  const toggle = (ships: Ship[], on: boolean) => st.dispatch({ type: "autoShip", ships: ships.map(s => s.id), on });
   return (
     <aside className="panel ships-drawer" aria-label="Your ships">
-      <header><h2>Ships <small>{mine.length}</small></h2><button className="btn tiny" onClick={() => st.setPanel(null)} aria-label="Close ships list">Close</button></header>
+      <header><h2>Ships <small>{mine.length}</small></h2><div className="row">{mine.length > 0 && <button className={"chip" + (allAuto ? " on" : "")} aria-pressed={allAuto} onClick={() => toggle(mine, !allAuto)}>{allAuto ? "Stop all" : "Auto all"}</button>}<button className="btn tiny" onClick={() => st.setPanel(null)} aria-label="Close ships list">Close</button></div></header>
       {mine.length === 0 ? <p className="muted">No ships yet. Build them in the Ships tab of a city with a Spaceport.</p> :
-        <ul>{[...groups].sort((a, b) => b[1].length - a[1].length).map(([where, list]) => { const war = list.filter(s => HULLS[designOf(game, s.design).hull].role === "war").length, on = list.some(s => selected.includes(s.id));
-          return <li key={where} className={on ? "on" : ""}><button onClick={() => show(list)} title="Show on the map and select these ships"><b>{where}</b><span>{kinds(list)}</span><small>{[...new Set(list.map(doing))].join(" · ")}{war ? ` · ${war} warship${war === 1 ? "" : "s"}` : ""}</small></button></li>; })}</ul>}
-      <p className="muted">Click a group to jump there with those ships selected, then press Move and click a destination. Colony ships have their own list under Exploration.</p>
+        <ul>{[...groups].sort((a, b) => b[1].length - a[1].length).map(([where, list]) => { const war = list.filter(s => HULLS[designOf(game, s.design).hull].role === "war").length, on = list.some(s => selected.includes(s.id)), groupAuto = list.every(s => s.auto);
+          return <li key={where} className={on ? "on" : ""}><button className="place" onClick={() => show(list)} title="Show on the map and select these ships"><b>{where}</b><span>{kinds(list)}</span><small>{[...new Set(list.map(doing))].join(" · ")}{war ? ` · ${war} warship${war === 1 ? "" : "s"}` : ""}</small></button>
+            <div className="ship-lines">{list.length > 1 && <button className={"chip" + (groupAuto ? " on" : "")} aria-pressed={groupAuto} onClick={() => toggle(list, !groupAuto)}>{groupAuto ? "Stop these" : "Auto these"}</button>}{list.map(s => { const name = designOf(game, s.design).name; return <button key={s.id} className={"chip" + (s.auto ? " on" : "")} aria-pressed={!!s.auto} aria-label={`${s.auto ? "Stop automating" : "Automate"} ${name}`} title={doing(s)} onClick={() => toggle([s], !s.auto)}>{name} · Auto</button>; })}</div>
+          </li>; })}</ul>}
+      <p className="muted">Click a group to jump there with those ships selected, then press Move and click a destination. Auto sends each ship on its own: colonies settle, probes survey, constructors build outposts, and warships defend your systems.</p>
     </aside>
   );
 }

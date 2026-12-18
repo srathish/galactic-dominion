@@ -3,9 +3,9 @@ import type { Speed } from "../engine/types";
 /** Nonlinear calendar. Each era covers a span of years in a number of turns; tune here to rebalance. */
 export interface Era { name: string; from: number; to: number; turns: number; }
 export const ERAS: Era[] = [
-  { name: "Modern Humanity", from: 2026, to: 2050, turns: 15 },
-  { name: "Space Age", from: 2050, to: 2200, turns: 30 },
-  { name: "Interplanetary Age", from: 2200, to: 2500, turns: 35 },
+  { name: "Modern Humanity", from: 2026, to: 2050, turns: 24 },
+  { name: "Space Age", from: 2050, to: 2100, turns: 26 },
+  { name: "Interplanetary Age", from: 2100, to: 2500, turns: 35 },
   { name: "Interstellar Age", from: 2500, to: 5000, turns: 45 },
   { name: "Galactic Expansion", from: 5000, to: 15000, turns: 50 },
   { name: "Galactic Civilization", from: 15000, to: 50000, turns: 55 },
