@@ -1,6 +1,6 @@
 import { useGame } from "../state/store";
 import { BODY, DISCOVERIES, HULLS, MEGAS, STAR } from "../data/space";
-import { awaitingDeparture, canColonize, colonyCapacity, designOf, findRoute, megaAllowed, shipStats, sysDist, knows } from "../engine/space/space";
+import { awaitingDeparture, megaPrice, canColonize, colonyCapacity, designOf, findRoute, megaAllowed, shipStats, sysDist, knows } from "../engine/space/space";
 import type { GameState, Ship } from "../engine/types";
 import { Dot } from "./common";
 import { AttackBox } from "./Orders";
@@ -88,12 +88,12 @@ export function SpacePanel({ game }: { game: GameState }) {
         <p className="muted">Click a world to inspect it. Double-click one of your worlds to land.</p>
         <div className="rows">{sys.bodies.map(i => game.bodies[i]).map(b => <button key={b.id} className="btn choice" onClick={() => st.selectBody(b.id)}><b>{b.owner !== null && <Dot color={game.civs[b.owner]?.color ?? "#fff"} />}{b.name}</b><small>{b.surveyed ? BODY[b.type].name : "Not surveyed"}{b.outpost ? " · outpost" : ""}{b.world !== null && game.worlds[b.world].owner === 0 ? ` · ${game.worlds[b.world].settlements.length} settlement${game.worlds[b.world].settlements.length === 1 ? "" : "s"}` : ""}</small></button>)}</div>
       </>)}
-      {sys.megas.length > 0 && <><h4>Megastructures</h4>{sys.megas.map(m => <div key={m.id + m.body} className="queue"><div><b>{MEGAS[m.id].name}</b><span>{m.done ? "Finished" : m.progress < 0 ? "Waiting for credits and minerals" : `Stage ${m.stage + 1} of ${MEGAS[m.id].stages}`}</span></div><div className="bar"><i style={{ width: `${m.done ? 100 : ((m.stage + Math.max(0, m.progress) / MEGAS[m.id].turns) / MEGAS[m.id].stages) * 100}%` }} /></div></div>)}</>}
+      {sys.megas.length > 0 && <><h4>Megastructures</h4>{sys.megas.map(m => <div key={m.id + m.body} className="queue"><div><b>{MEGAS[m.id].name}</b><span>{m.done ? "Finished" : m.progress < 0 ? "Waiting for credits and minerals" : `Stage ${m.stage + 1} of ${MEGAS[m.id].stages}`}</span></div><div className="bar"><i style={{ width: `${m.done ? 100 : ((m.stage + Math.max(0, m.progress) / megaPrice(game, m.id).turns) / MEGAS[m.id].stages) * 100}%` }} /></div></div>)}</>}
       {builder && sys.owner === 0 && (<>
         <h4>Constructor projects</h4>
         <div className="rows">
           {knows(game, "artificialWormholes") && !sys.gate && <button className="btn choice" onClick={() => st.dispatch({ type: "shipAction", ship: builder.id, action: "gate" })}><b>Build a wormhole gate</b><small>600 credits and 300 minerals. Any two of your gates are one turn apart.</small></button>}
-          {sysMegas.filter(m => knows(game, m.requires) && !sys.megas.some(x => x.id === m.id)).map(m => { const e = megaAllowed(game, sysId, null, m.id); return <button key={m.id} className="btn choice" disabled={!!e} onClick={() => st.dispatch({ type: "startMega", sys: sysId, body: null, mega: m.id })}><b>Build {m.name}</b><small>{e ?? `${m.stages} stages. ${m.note}`}</small></button>; })}
+          {sysMegas.filter(m => knows(game, m.requires) && !sys.megas.some(x => x.id === m.id)).map(m => { const e = megaAllowed(game, sysId, null, m.id); return <button key={m.id} className="btn choice" disabled={!!e} onClick={() => st.dispatch({ type: "startMega", sys: sysId, body: null, mega: m.id })}><b>Build {m.name}</b><small>{e ?? `${m.stages} stages. ${m.note}`}</small>{(() => { const p = megaPrice(game, m.id); return <small className={p.discount ? "good" : "muted"}>Each stage: {p.credits} credits, {p.minerals} minerals, {p.turns} turns{p.discount ? ` · ${p.discount}% cheaper and ${p.faster}% faster: your crews have built ${p.finished ? `${p.finished} before` : ""}${p.finished && p.related ? " and " : ""}${p.related ? `${p.related} related` : ""}` : ""}</small>; })()}</button>; })}
           {!sysMegas.some(m => knows(game, m.requires)) && !knows(game, "artificialWormholes") && <p className="muted">No megastructure technology yet. Start with Space elevator or Dyson swarm research.</p>}
         </div>
       </>)}

@@ -2,7 +2,7 @@
 import type { ThreeEvent } from "@react-three/fiber";
 import { useGame, type Tip } from "../state/store";
 import { BODY, DEFENSES, HULLS, MEGAS, STAR, WEAPONS } from "../data/space";
-import { shipStats } from "../engine/space/space";
+import { megaPrice, shipStats } from "../engine/space/space";
 import { DISTRICTS } from "../data/districts";
 import { TERRAIN } from "../data/terrain";
 import type { Body, GameState, Ship, StarSystem, World } from "../engine/types";
@@ -23,7 +23,7 @@ export function megaTip(g: GameState, sys: StarSystem, id: string): Tip {
   const def = MEGAS[id], m = sys.megas.find(x => x.id === id);
   if (!def) return { title: id, lines: [] };
   const stage = m ? m.stage : 0, done = stage >= def.stages;
-  return { title: def.name, kind: "Megastructure", lines: [def.note, done ? "Complete." : `Stage ${stage} of ${def.stages}${m && !done ? ", under construction" : ""}.`, def.site === "planet" ? "Built around a planet." : def.site === "star" ? "Built around the star." : "Built in open space."] };
+  return { title: def.name, kind: "Megastructure", lines: [def.note, done ? "Complete." : `Stage ${stage} of ${def.stages}${m && !done ? ", under construction" : ""}.`, def.site === "planet" ? "Built around a planet." : def.site === "star" ? "Built around the star." : "Built in open space.", ...(() => { const p = megaPrice(g, id); return p.discount ? [`Your next one is ${p.discount}% cheaper and ${p.faster}% faster: ${p.finished} built before${p.related ? `, ${p.related} related` : ""}.`] : []; })()] };
 }
 
 export function gateTip(g: GameState, sys: StarSystem): Tip {

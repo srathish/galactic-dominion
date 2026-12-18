@@ -183,6 +183,21 @@ export function colonize(g: GameState, ship: Ship): string | null {
   b.owner = 0; w.owner = 0; if (g.systems[b.system].owner === null) g.systems[b.system].owner = 0; g.ships.splice(g.ships.indexOf(ship), 1);
   g.stats.firstColony ??= g.turn; note(g, `Colony founded: ${s.name} on ${b.name}.`, "good"); return null;
 }
+/** Megastructures that share know-how: finishing one makes the others a little easier. */
+const MEGA_KIN: Record<string, string[]> = {
+  spaceElevator: ["orbitalRing"], orbitalRing: ["spaceElevator"], dysonSwarm: ["dysonSphere", "matrioshka"], dysonSphere: ["dysonSwarm", "matrioshka"],
+  matrioshka: ["dysonSphere"], blackHoleReactor: ["artificialStar"], artificialStar: ["blackHoleReactor"], nexus: ["genesisGate"], genesisGate: ["nexus"]
+};
+/** The experience curve: each finished megastructure of a type makes the next one 25% cheaper (down to 40% of the price)
+ *  and 15% quicker per stage (down to half the time). Finished related types count for half. */
+export function megaPrice(g: GameState, id: string) {
+  const def = MEGAS[id], mods = empireMods(g);
+  let finished = 0, related = 0;
+  for (const s of g.systems) if (s.owner === 0) for (const x of s.megas) if (x.done) { if (x.id === id) finished++; else if (MEGA_KIN[id]?.includes(x.id)) related++; }
+  const xp = finished + related * 0.5, costF = Math.max(0.4, Math.pow(0.75, xp)), timeF = Math.max(0.5, Math.pow(0.85, xp));
+  return { credits: Math.round(def.credits * mods.megaCost * costF), minerals: Math.round(def.minerals * mods.megaCost * costF), turns: Math.max(2, Math.round(def.turns * timeF)),
+    finished, related, discount: Math.round((1 - costF) * 100), faster: Math.round((1 - timeF) * 100) };
+}
 export function megaAllowed(g: GameState, sys: number, body: number | null, id: string): string | null {
   const def = MEGAS[id], s = g.systems[sys]; if (!def) return "Unknown project."; if (!knows(g, def.requires)) return "Technology not researched.";
   if (s.owner !== 0) return "You must own the system."; if (!g.ships.some(x => x.civ === 0 && x.sys === sys && !x.transit && designOf(g, x.design).hull === "builder")) return "A constructor ship must be in the system.";
@@ -190,16 +205,15 @@ export function megaAllowed(g: GameState, sys: number, body: number | null, id: 
   if (def.site === "blackhole" && s.star !== "blackhole") return "Only at a black hole."; if (def.site === "star" && (s.star === "blackhole" || s.star === "neutron")) return "Needs a living star.";
   if (def.site === "planet" && (body === null || g.bodies[body].owner !== 0 || g.bodies[body].world === null)) return "Needs one of your settled worlds.";
   if (def.needs && !s.megas.some(m => m.id === def.needs && m.done)) return `Needs a finished ${MEGAS[def.needs].name} here.`;
-  const m = empireMods(g); if (g.stock.credits < def.credits * m.megaCost || g.stock.minerals < def.minerals * m.megaCost) return `Each stage needs ${Math.round(def.credits * m.megaCost)} credits and ${Math.round(def.minerals * m.megaCost)} minerals. Buy minerals on the market or build more industry.`; return null;
+  const p = megaPrice(g, id); if (g.stock.credits < p.credits || g.stock.minerals < p.minerals) return `Each stage needs ${p.credits} credits and ${p.minerals} minerals. Buy minerals on the market or build more industry.`; return null;
 }
 /** Advances megastructures. Each stage is paid for when it starts and then takes a fixed number of turns. */
 export function buildMegas(g: GameState) {
-  const m = empireMods(g);
   for (const s of g.systems) for (const x of s.megas) {
-    if (x.done || s.owner !== 0) continue; const def = MEGAS[x.id];
-    if (x.progress < 0) { const c = def.credits * m.megaCost, mi = def.minerals * m.megaCost; if (g.stock.credits >= c && g.stock.minerals >= mi) { g.stock.credits -= c; g.stock.minerals -= mi; x.progress = 0; } else continue; }
+    if (x.done || s.owner !== 0) continue; const def = MEGAS[x.id], price = megaPrice(g, x.id);
+    if (x.progress < 0) { if (g.stock.credits >= price.credits && g.stock.minerals >= price.minerals) { g.stock.credits -= price.credits; g.stock.minerals -= price.minerals; x.progress = 0; } else continue; }
     x.progress++;
-    if (x.progress >= def.turns) { x.stage++; x.progress = -1; if (x.stage >= def.stages) { x.done = true; x.progress = 0; g.stats["mega:" + x.id] ??= g.turn; note(g, `${def.name} completed at ${s.name}.`, "good");
+    if (x.progress >= price.turns) { x.stage++; x.progress = -1; if (x.stage >= def.stages) { x.done = true; x.progress = 0; g.stats["mega:" + x.id] ??= g.turn; note(g, `${def.name} completed at ${s.name}.`, "good");
         if (x.id === "ringworld") { const b: Body = { id: g.bodies.length, system: s.id, name: `${s.name} Ringworld`, type: "ring", orbit: 2.5, size: 4, parent: null, world: null, owner: 0, outpost: false, surveyed: true, seed: (g.seed * 53 + s.id * 7919) | 0 }; g.bodies.push(b); s.bodies.push(b.id); } }
       else note(g, `${def.name} at ${s.name}: stage ${x.stage} of ${def.stages} finished.`); }
   }

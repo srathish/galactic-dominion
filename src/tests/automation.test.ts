@@ -6,7 +6,7 @@ import { calendar, gameCalendar } from "../engine/calendar/calendar";
 import { applyCommand } from "../engine/commands/commands";
 import { EVENTS } from "../engine/events/events";
 import { newGame } from "../engine/simulation";
-import { automateShips, spawnShip } from "../engine/space/space";
+import { automateShips, megaPrice, spawnShip } from "../engine/space/space";
 import type { GameState, Ship } from "../engine/types";
 
 const learn = (g: GameState, ...ids: string[]) => { for (const id of ids) if (!g.research.known.includes(id)) g.research.known.push(id); };
@@ -260,5 +260,22 @@ describe("ship orders", () => {
     applyCommand(g, { type: "moveShips", ships: [a.id], sys: far.id, body: null });
     applyCommand(g, { type: "moveShips", ships: [b.id], sys: 0, body: mars.id });
     expect(a.auto).toBe(true); expect(b.auto).toBe(false);
+  });
+});
+
+describe("megastructure experience", () => {
+  it("each finished megastructure of a type makes the next cheaper and faster, down to a floor", () => {
+    const g = newGame(11);
+    const base = megaPrice(g, "dysonSwarm"), sphere0 = megaPrice(g, "dysonSphere");
+    expect(base.discount).toBe(0);
+    const own = g.systems.filter(s => s.id !== 0).slice(0, 6); for (const s of own) s.owner = 0;
+    own[0].megas.push({ id: "dysonSwarm", body: null, stage: 5, progress: 0, done: true });
+    const one = megaPrice(g, "dysonSwarm");
+    expect(one.credits).toBeLessThan(base.credits); expect(one.discount).toBe(25); expect(one.turns).toBeLessThan(base.turns);
+    expect(megaPrice(g, "dysonSphere").credits).toBeLessThan(sphere0.credits);            // related know-how helps a little
+    expect(megaPrice(g, "dysonSphere").credits).toBeGreaterThan(sphere0.credits * 0.75);
+    for (const s of own.slice(1)) s.megas.push({ id: "dysonSwarm", body: null, stage: 5, progress: 0, done: true });
+    const many = megaPrice(g, "dysonSwarm");
+    expect(many.discount).toBe(60); expect(many.turns).toBeGreaterThanOrEqual(Math.round(base.turns * 0.5));
   });
 });
