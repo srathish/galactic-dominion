@@ -5,7 +5,7 @@ export const ADVICE: Record<string, string> = {
   food: "Build Agricultural districts next to rivers, grassland or fertile soil, or research Advanced agriculture.",
   credits: "Build Commercial districts next to homes, roads or the sea, research Global trade, or sign trade agreements.",
   influence: "Influence comes from your capital, Spaceports, Defense bases and technologies such as Advanced communication.",
-  housing: "Build Residential districts. On hostile worlds, terraforming and Environmental adaptation raise how many people fit.",
+  housing: "Densify the city so it builds upward. A new Residential district is only needed once the city is already as dense as your technology allows, and a city can have at most six. On hostile worlds, terraforming and Environmental adaptation raise how many people fit.",
   science: "Build Research campuses next to mountains or forest, and Quantum laboratories later.",
   production: "Build Industrial districts and Robotics works, and keep energy positive.",
   supply: "Build more Spaceports for supply capacity, grow more food on Earth, or build farms in the colony.",

@@ -1,12 +1,11 @@
 import { SPEED_COST } from "../../data/calendar";
 import { DISTRICTS } from "../../data/districts";
 import { BODY, DEFENSES, EVOLUTIONS, GOVERNMENTS, HULLS, WEAPONS } from "../../data/space";
-import { districtAllowed, districtCost, empireMods, shipCost } from "../economy/economy";
-import { processTurn, techAvailable } from "../turns/turn";
+import { districtAllowed, districtCost, empireMods, shipCost, syncPopulation, upgradeCost } from "../economy/economy";
+import { processTurn, techAvailable, completeQueueItem, enqueueUpgrade } from "../turns/turn";
 import { colonize, colonyCapacity, designOf, knows, megaAllowed, note, orderMove, canColonize } from "../space/space";
 import { diplomacyAction } from "../diplomacy/diplomacy";
 import { resolveEvent } from "../events/events";
-import { computeEconomy, ecoOf } from "../economy/economy";
 import { lacking } from "../../data/advice";
 import { neighbors } from "../hex";
 import type { Command, GameState, World } from "../types";
@@ -55,7 +54,7 @@ export function applyCommand(g: GameState, c: Command): string | null {
       g.stock.minerals -= SETTLER.minerals; s.queue.push({ kind: "settler", label: "Settlers", progress: 0, cost: Math.round(SETTLER.production * SPEED_COST[g.speed]) }); break; }
     case "cancelQueue": {
       const s = settlement(c.world, c.settlement), item = s?.queue[c.index]; if (!s || !item) return "Nothing to cancel.";
-      g.stock.minerals += item.kind === "district" ? districtCost(item.district!, empireMods(g), SPEED_COST[g.speed]).minerals : item.kind === "settler" ? SETTLER.minerals : shipCost(g, item.design!, empireMods(g)).minerals; s.queue.splice(c.index, 1); break; }
+      g.stock.minerals += item.kind === "district" ? districtCost(item.district!, empireMods(g), SPEED_COST[g.speed]).minerals : item.kind === "upgrade" ? upgradeCost(s.density ?? 1, empireMods(g), SPEED_COST[g.speed]).minerals : item.kind === "settler" ? SETTLER.minerals : shipCost(g, item.design!, empireMods(g)).minerals; s.queue.splice(c.index, 1); break; }
     case "setGovernor": { const s = settlement(c.world, c.settlement); if (!s) return "No such settlement."; s.governor = { mode: c.mode, focus: c.focus }; break; }
     case "moveShips": {
       const ships = c.ships.map(id => g.ships.find(s => s.id === id && s.civ === 0)).filter(Boolean); if (!ships.length) return "No ships selected.";
@@ -88,12 +87,13 @@ export function applyCommand(g: GameState, c: Command): string | null {
       g.evolution = c.path; g.stats.evolution = g.turn; note(g, `Humanity commits to ${e.name.toLowerCase()}.`, "good"); break; }
     case "diplomacy": { const e = diplomacyAction(g, c.civ, c.action); if (e) return e; break; }
     case "resolveEvent": { const e = resolveEvent(g, c.choice); if (e) return e; break; }
-    case "rush": { const s = settlement(c.world, c.settlement), item = s?.queue[0]; if (!s || !item) return "Nothing is being built."; const cost = rushCost(item.cost - item.progress); if (g.stock.credits < cost) return lacking("credits", `Rushing this costs ${cost} credits.`); g.stock.credits -= cost; item.progress = item.cost; void computeEconomy; void ecoOf; break; }
+    case "upgradeDensity": { const w = g.worlds[c.world], s = settlement(c.world, c.settlement); if (!s || !w) return "No such settlement."; const e = enqueueUpgrade(g, w, s); if (e) return e; break; }
+    case "rush": { const w = g.worlds[c.world], s = settlement(c.world, c.settlement), item = s?.queue[0]; if (!s || !w || !item) return "Nothing is being built."; const cost = rushCost(item.cost - item.progress); if (g.stock.credits < cost) return lacking("credits", `Rushing this costs ${cost} credits.`); g.stock.credits -= cost; item.progress = item.cost; completeQueueItem(g, w, s); break; }
     case "buyTile": { const w = g.worlds[c.world], s = settlement(c.world, c.settlement); if (!s) return "No such settlement."; if (tileBuyer(w, c.tile) === null || !neighbors(c.tile, w.cols, w.rows).some(v => w.tiles[v].owner === s.id)) return "You can only buy an unclaimed tile next to this settlement's land.";
       const cost = tilePrice(w.tiles.filter(t => t.owner === s.id).length); if (g.stock.credits < cost) return lacking("credits", `That tile costs ${cost} credits.`); g.stock.credits -= cost; w.tiles[c.tile].owner = s.id; break; }
     case "market": { const n = Math.max(0, Math.round(c.minerals)), cost = Math.ceil(n * MARKET_RATE); if (!n) return "Choose an amount."; if (g.stock.credits < cost) return lacking("credits", `${n} minerals cost ${cost} credits.`); g.stock.credits -= cost; g.stock.minerals += n; break; }
     case "councilVote": return "No vote is open.";
     case "endTurn": if (g.event) return "A decision is waiting. Answer it before ending the turn."; processTurn(g); break;
   }
-  g.log.push(c); return null;
+  syncPopulation(g); g.log.push(c); return null;
 }

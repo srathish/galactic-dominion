@@ -23,10 +23,12 @@ export interface Tile {
   district: DistrictId | null;
   urban: boolean; landmass: number;
 }
-export interface QueueItem { kind: "district" | "ship" | "settler"; district?: DistrictId; tile?: number; design?: string; label: string; progress: number; cost: number; }
+export interface QueueItem { kind: "district" | "ship" | "settler" | "upgrade"; district?: DistrictId; tile?: number; design?: string; label: string; progress: number; cost: number; }
 export interface Settlement {
   id: number; name: string; tile: number; capital: boolean;
   population: number; baseHousing: number; border: number; queue: QueueItem[];
+  /** How far this city has densified, from 1 (houses) up to the technology ceiling. */
+  density: number;
   governor: { mode: "manual" | "assisted" | "auto"; focus: Focus };
 }
 /** One playable planetary surface. */
@@ -83,6 +85,7 @@ export type Command =
   | { type: "chooseEvolution"; path: string }
   | { type: "diplomacy"; civ: number; action: string }
   | { type: "resolveEvent"; choice: number }
+  | { type: "upgradeDensity"; world: number; settlement: number }
   | { type: "rush"; world: number; settlement: number }
   | { type: "market"; minerals: number }
   | { type: "buyTile"; world: number; settlement: number; tile: number }

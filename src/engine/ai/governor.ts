@@ -1,8 +1,8 @@
-import { DISTRICT_ORDER } from "../../data/districts";
+import { DISTRICT_ORDER, DISTRICTS } from "../../data/districts";
 import { SPEED_COST } from "../../data/calendar";
 import { BODY, EVOLUTIONS, HULLS, MEGAS } from "../../data/space";
 import { TECH_LIST } from "../../data/technologies";
-import { computeEconomy, districtCost, ecoOf, empireMods, shipCost, type Economy } from "../economy/economy";
+import { computeEconomy, densityLevel, districtCost, ecoOf, empireMods, shipCost, upgradeCost, type Economy } from "../economy/economy";
 import { bestDistrictTile } from "../generation/world";
 import { techAvailable, techCost } from "../turns/turn";
 import { canColonize, canGoInterstellar, designOf, findRoute, knows, megaAllowed, sysDist } from "../space/space";
@@ -13,16 +13,24 @@ const FOCUS: Record<Focus, Partial<Record<DistrictId, number>>> = {
   balanced: {}, research: { scientific: 4, quantum: 5 }, industrial: { industrial: 4, robotics: 4 }, military: { military: 5, industrial: 2 }, agricultural: { agricultural: 5 },
   commercial: { commercial: 5 }, growth: { residential: 5, agricultural: 2 }, terraforming: { terraformer: 8 }, extraction: { industrial: 3, energy: 3 }
 };
+export type GovernorChoice = { kind: "district"; district: DistrictId; tile: number } | { kind: "upgrade" };
 /** What a governor would build next in a settlement, or null. Used by the Assisted hint, the Autonomous mode and the headless player. */
-export function governorPick(g: GameState, w: World, s: Settlement, eco: Economy, minerals: number): { district: DistrictId; tile: number } | null {
+export function governorPick(g: GameState, w: World, s: Settlement, eco: Economy, minerals: number): GovernorChoice | null {
   const e = ecoOf(eco, w.id, s.id), mods = empireMods(g), f = FOCUS[s.governor.focus] ?? {}, known = g.research.known, hostile = w.kind !== "terran" && w.kind !== "ring";
+  const owned = (d: DistrictId) => w.tiles.filter(t => t.owner === s.id && t.district === d).length + s.queue.filter(q => q.district === d).length;
+  // Later copies of the same district are worth less, and past the cap they are worth nothing. Industrial no longer decays just because the city has other districts.
+  const diminish = (d: DistrictId, base: number, cap: number) => { const n = owned(d); return n >= cap ? 0 : base / (1 + n * n * 0.35); };
+  const level = s.density ?? 1, ceiling = densityLevel(known), ratio = s.population / Math.max(1, e.housing), crowded = ratio > 0.82;
+  const resCap = DISTRICTS.residential.perSettlement ?? 6;
+  if ((crowded || (s.governor.focus === "growth" && ratio > 0.62)) && level < ceiling && !s.queue.some(q => q.kind === "upgrade") && upgradeCost(level, mods, SPEED_COST[g.speed]).minerals <= minerals) return { kind: "upgrade" };
+  const resScore = owned("residential") >= resCap || level < ceiling ? 0 : (crowded ? 8 : 1);
   const need: [DistrictId, number][] = [
-    ["energy", eco.net.energy < 6 ? 10 : 1], ["agricultural", e.foodNet < 1 ? 9 : 0.5], ["residential", s.population / e.housing > 0.88 ? 8 : 0],
-    ["aerospace", w.id === 0 ? (s.capital && known.includes("reusableRockets") ? 12 : 7) : 2], ["industrial", 4 - e.districts * 0.15], ["scientific", 3.6], ["commercial", 3], ["cultural", g.stability < 55 ? 6 : 1.2],
-    ["robotics", 3.4], ["quantum", 4.2], ["military", g.civs.some(c => !c.human && c.contact && c.status === "war") ? 6 : 0.8], ["terraformer", hostile && w.terraform < 1 ? 3.2 : 0]];
-  for (const n of need) n[1] += f[n[0]] ?? 0;
+    ["energy", eco.net.energy < 6 ? 10 : diminish("energy", 1, 4)], ["agricultural", e.foodNet < 1 ? 9 : diminish("agricultural", 0.5, 5)], ["residential", resScore],
+    ["aerospace", w.id === 0 ? (s.capital && known.includes("reusableRockets") ? 12 : 7) : 2], ["industrial", diminish("industrial", 4.2, 6)], ["scientific", diminish("scientific", 3.2, 4)], ["commercial", diminish("commercial", 3, 4)], ["cultural", g.stability < 55 ? diminish("cultural", 6, 3) : diminish("cultural", 1.2, 3)],
+    ["robotics", diminish("robotics", 3.4, 3)], ["quantum", diminish("quantum", 4.2, 1)], ["military", g.civs.some(c => !c.human && c.contact && c.status === "war") ? 6 : 0.8], ["terraformer", hostile && w.terraform < 1 ? diminish("terraformer", 3.2, 3) : 0]];
+  for (const n of need) if (n[0] !== "residential" || level >= ceiling) n[1] += f[n[0]] ?? 0;
   need.sort((a, b) => b[1] - a[1] || DISTRICT_ORDER.indexOf(a[0]) - DISTRICT_ORDER.indexOf(b[0]));
-  for (const [d, score] of need) { if (score <= 0) continue; const tile = bestDistrictTile(w, s.id, d, known); if (tile < 0) continue; if (districtCost(d, mods, SPEED_COST[g.speed]).minerals > minerals) continue; return { district: d, tile }; }
+  for (const [d, score] of need) { if (score <= 0) continue; const tile = bestDistrictTile(w, s.id, d, known); if (tile < 0) continue; if (districtCost(d, mods, SPEED_COST[g.speed]).minerals > minerals) continue; return { kind: "district", district: d, tile }; }
   return null;
 }
 const WANT = ["reusableRockets", "pressurizedHabitats", "advancedAgriculture", "enclosedAgriculture", "ionPropulsion", "orbitalDefense", "advancedAlloys", "orbitalLaunch", "orbitalStations", "advancedSolar", "nuclearFusion", "fusionPropulsion", "planetaryScanners", "deepSpaceProbes", "hyperspace", "railguns", "universalTranslation"];
@@ -56,7 +64,9 @@ export function governorCommands(g: GameState): Command[] {
       if (ship && shipCost(g, ship, mods).minerals > minerals) ship = null;
     }
     if (ship && (g.turn % 2 === 0 || s.queue.length === 0 && ecoOf(eco, w.id, s.id).districts > 5)) { minerals -= shipCost(g, ship, mods).minerals; out.push({ type: "queueShip", world: w.id, settlement: s.id, design: ship }); continue; }
-    const pick = governorPick(g, w, s, eco, minerals); if (pick) { minerals -= districtCost(pick.district, mods, SPEED_COST[g.speed]).minerals; out.push({ type: "queueDistrict", world: w.id, settlement: s.id, ...pick }); }
+    const pick = governorPick(g, w, s, eco, minerals);
+    if (pick?.kind === "upgrade") { minerals -= upgradeCost(s.density ?? 1, mods, SPEED_COST[g.speed]).minerals; out.push({ type: "upgradeDensity", world: w.id, settlement: s.id }); }
+    else if (pick?.kind === "district") { minerals -= districtCost(pick.district, mods, SPEED_COST[g.speed]).minerals; out.push({ type: "queueDistrict", world: w.id, settlement: s.id, district: pick.district, tile: pick.tile }); }
   } }
   const taken = new Set<number>(mine.filter(s => s.destBody !== null).map(s => s.destBody!));
   for (const s of mine) {

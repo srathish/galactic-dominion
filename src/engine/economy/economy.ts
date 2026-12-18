@@ -57,9 +57,20 @@ export function districtCost(district: DistrictId, mods: Mods, speedCost: number
 /** How mild a world is for people, 0 (deadly) to 1 (Earth-like). Terraforming and some evolution paths raise it. */
 export function worldHabit(w: World, mods: Mods): number { return w.kind === "terran" || w.kind === "ring" ? 1 : Math.min(1, 0.22 + w.terraform * 0.78 + mods.hostile); }
 
-/** How people are housed. Residential districts rebuild themselves denser as research advances, so late cities grow up rather than out. */
-export const DENSITY = [{ name: "Houses", mult: 1 }, { name: "Apartment blocks", mult: 1.3 }, { name: "Towers", mult: 1.7 }, { name: "Megatowers", mult: 2.2 }, { name: "Arcologies", mult: 2.8 }];
+/** How people are housed. Technology raises the ceiling; a city spends production to densify up to that ceiling, so late cities grow up rather than out. */
+export const DENSITY = [{ name: "Houses", mult: 1 }, { name: "Apartment blocks", mult: 1.75 }, { name: "Towers", mult: 3.1 }, { name: "Megatowers", mult: 5.6 }, { name: "Arcologies", mult: 10 }];
 export function densityLevel(known: string[]): number { let lvl = 1; for (const tier of [3, 4, 5, 6]) if (known.filter(id => (TECHS[id]?.tier ?? 0) >= tier).length >= 3) lvl++; return lvl; }
+/** Density actually built in a city: the paid upgrade, capped by what research allows. */
+export function builtDensity(level: number, known: string[]): number { return Math.max(1, Math.min(densityLevel(known), level || 1)); }
+/** Large populations pack a little tighter, but the tier multiplier does the real work. */
+export function packedDensity(levelMult: number, population: number): number {
+  return levelMult * (1 + Math.min(1.15, Math.log2(1 + Math.max(0, population) / 80) * 0.2));
+}
+/** Production and minerals to raise a city one density tier. */
+export function upgradeCost(level: number, mods: Mods, speedCost: number): { production: number; minerals: number } {
+  const n = Math.max(1, level);
+  return { production: Math.round((70 + n * 45) * mods.buildCost * speedCost), minerals: Math.round(8 + n * 10) };
+}
 export interface SettlementEconomy { world: number; id: number; yields: Yields; foodNeed: number; energyNeed: number; foodNet: number; energyNet: number; fed: number; housing: number; production: number; tiles: number; districts: number; stability: number; }
 export interface Economy { settlements: SettlementEconomy[]; net: Yields; energyPenalty: number; energyProduced: number; stabilityTarget: number; supply: { need: number; shipped: number; capacity: number; cost: number }; upkeep: number; treatyCredits: number; spaceports: number; }
 export const ecoOf = (eco: Economy, world: number, settlement: number) => eco.settlements.find(e => e.world === world && e.id === settlement)!;
@@ -72,12 +83,12 @@ export function computeEconomy(g: GameState): Economy {
   for (const b of g.bodies) if (b.owner === 0 && b.outpost) { if (b.type === "gas") extra.energy += 14; else if (b.type === "belt") extra.minerals += 10; else { extra.minerals += 5; extra.science += 4; } extra.credits -= 2; }
   for (const w of g.worlds) {
     if (w.owner !== 0) continue; const habit = worldHabit(w, mods), per: SettlementEconomy[] = w.settlements.map(s => ({ world: w.id, id: s.id, yields: zeroYields(), foodNeed: 0, energyNeed: 0, foodNet: 0, energyNet: 0, fed: 0, housing: s.baseHousing, production: 0, tiles: 0, districts: 0, stability: 0 })), upkeep = w.settlements.map(() => 0);
-    const density = DENSITY[densityLevel(g.research.known) - 1].mult;
+    const knownCap = g.research.known;
     for (const t of w.tiles) {
       if (t.owner === null || t.owner < 0) continue; const e = per[t.owner]; e.tiles++;
-      if (t.district) { const def = DISTRICTS[t.district], adj = adjacencyBonus(w, t.id, t.district).yields; e.districts++; if (t.district === "aerospace") spaceports++;
+      if (t.district) { const def = DISTRICTS[t.district], adj = adjacencyBonus(w, t.id, t.district).yields, city = w.settlements[t.owner], densM = packedDensity(DENSITY[builtDensity(city?.density ?? 1, knownCap) - 1].mult, city?.population ?? 0); e.districts++; if (t.district === "aerospace") spaceports++;
         for (const k of YIELD_KEYS) e.yields[k] += (def.yields[k] ?? 0) + (adj[k] ?? 0);
-        e.housing += (def.housing ?? 0) * (0.4 + 0.6 * habit) * (t.district === "residential" ? density : 1); e.energyNeed += def.upkeepEnergy; upkeep[t.owner] += def.upkeepCredits; e.stability += def.stability ?? 0; }
+        e.housing += (def.housing ?? 0) * (0.4 + 0.6 * habit) * (t.district === "residential" ? densM : 1); e.energyNeed += def.upkeepEnergy; upkeep[t.owner] += def.upkeepCredits; e.stability += def.stability ?? 0; }
     }
     for (const s of w.settlements) {
       const e = per[s.id], work = Math.min(1, s.population / Math.max(1, e.tiles * 1.6));
@@ -93,6 +104,10 @@ export function computeEconomy(g: GameState): Economy {
       e.yields.credits -= upkeep[s.id];
       e.foodNeed = s.population * 0.42 * mods.foodNeed; e.energyNeed += s.population * 0.34 * mods.energyNeed;
       e.foodNet = e.yields.food - e.foodNeed; e.energyNet = e.yields.energy - e.energyNeed;
+      // The centre and the organic neighbourhood house people too, on the same density curve as residential districts.
+      const densM = packedDensity(DENSITY[builtDensity(s.density ?? 1, known) - 1].mult, s.population);
+      let urban = 0; for (const t of w.tiles) if (t.owner === s.id && t.urban && !t.district && t.id !== s.tile) urban++;
+      e.housing += 14 * densM + urban * 5 * densM;
       e.housing = (e.housing + (s.id === 0 ? megaHousing.get(w.id) ?? 0 : 0)) * mods.housing * (w.id === 0 ? 1 : (0.5 + 0.5 * habit) * (known.includes("environmentalAdaptation") && habit < 1 ? 1.4 : 1));
       districtStability += e.stability;
     }
@@ -116,6 +131,12 @@ export function computeEconomy(g: GameState): Economy {
   const crowd = pops.reduce((a, r) => a + Math.max(0, r - 0.97), 0) * 60, wars = g.civs.filter(c => !c.human && c.alive && c.contact && c.status === "war").length, colonies = all.length;
   const stabilityTarget = Math.max(5, Math.min(100, 62 + mods.stability + Math.min(30, districtStability) - Math.min(25, crowd) - (net.food < 0 ? 10 : 0) - energyPenalty * 40 - (g.stock.credits <= 0 && net.credits < 0 ? 10 : 0) - wars * 4 - Math.max(0, colonies - 6) * 1.2));
   return { settlements: all, net, energyPenalty, energyProduced, stabilityTarget, supply: { need, shipped, capacity, cost }, upkeep: upkeepShips, treatyCredits, spaceports };
+}
+/** Top-bar population, in billions. It is the sum of people actually living in your settlements. */
+export function syncPopulation(g: GameState): void {
+  let millions = 0;
+  for (const w of g.worlds) if (w.owner === 0) for (const s of w.settlements) millions += s.population;
+  g.globalPopulation = millions / 1000;
 }
 /** Kardashev rating. Humanity today sits near 0.73; ten times the energy output adds 0.1. */
 export function kardashev(g: GameState, eco: Economy): number {

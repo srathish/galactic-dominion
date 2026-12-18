@@ -97,7 +97,7 @@ export function addSettlement(w: World, name: string, population: number, capita
   let site: Tile | null = null;
   for (let d = minDist; !site && d >= 4; d -= 2) site = ranked.find(([t]) => w.settlements.every(s => hexDistance(s.tile, t.id, w.cols) >= d))?.[0] ?? null;
   if (!site) return null;
-  const s: Settlement = { id: w.settlements.length, name, tile: site.id, capital, population, baseHousing: Math.max(2, Math.round(population * 1.2)), border: 0, queue: [], governor: { mode: "manual", focus: "balanced" as Focus } };
+  const s: Settlement = { id: w.settlements.length, name, tile: site.id, capital, population, baseHousing: Math.max(2, Math.round(population * 1.2)), border: 0, queue: [], density: 1, governor: { mode: "manual", focus: "balanced" as Focus } };
   w.settlements.push(s);
   for (const i of within(s.tile, 2, w.cols, w.rows)) if (w.tiles[i].owner === null) w.tiles[i].owner = s.id;
   w.tiles[s.tile].urban = true; w.tiles[s.tile].owner = s.id;
@@ -126,7 +126,9 @@ export function bestDistrictTile(w: World, settlement: number, district: Distric
   for (const t of w.tiles) {
     if (t.owner !== settlement || !districtAllowed(w, t.id, district, known ?? [], known === null)) continue;
     const bonus = adjacencyBonus(w, t.id, district); let score = 0; for (const k in bonus.yields) score += (bonus.yields as Record<string, number>)[k];
-    score -= hexDistance(home, t.id, w.cols) * 0.35 + (t.resource ? 1.5 : 0) + (t.terrain === "forest" || t.terrain === "jungle" ? 0.3 : 0) + (t.urban ? 0.6 : 0);
+    // Keep the organic core. Districts used to eat the urban ring because closer tiles scored higher and the urban penalty was tiny.
+    score -= hexDistance(home, t.id, w.cols) * 0.35 + (t.resource ? 1.5 : 0) + (t.terrain === "forest" || t.terrain === "jungle" ? 0.3 : 0);
+    if (t.urban) score -= 8; if (hexDistance(home, t.id, w.cols) <= 1) score -= 4;
     if (score > bestScore) { bestScore = score; best = t.id; }
   }
   return best;
