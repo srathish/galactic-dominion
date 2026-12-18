@@ -3,6 +3,8 @@ import { useGame } from "../state/store";
 import { YIELD_KEYS, type Yields } from "../engine/types";
 
 export const fmt = (n: number) => Math.abs(n) >= 1e6 ? (n / 1e6).toFixed(1) + "M" : Math.abs(n) >= 10000 ? (n / 1000).toFixed(1) + "k" : Math.abs(n) >= 100 ? n.toFixed(0) : n.toFixed(1).replace(/\.0$/, "");
+/** Population is stored in billions and always matches the people living in your settlements. */
+export const formatPopulation = (billions: number) => billions < 1 ? `${Math.round(billions * 1000)}M` : `${billions.toFixed(2)}B`;
 export const signed = (n: number) => (n >= 0 ? "+" : "−") + fmt(Math.abs(n));
 const ICON: Record<string, string> = {
   ships: "M12 2l4 8v6l4 3v2l-6-1.5V21h-4v-1.5L4 21v-2l4-3v-6l4-8z",

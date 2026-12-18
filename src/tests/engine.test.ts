@@ -3,13 +3,16 @@ import { newGame, replay, stateHash } from "../engine/simulation";
 import { applyCommand } from "../engine/commands/commands";
 import { governorCommands } from "../engine/ai/governor";
 import { calendar } from "../engine/calendar/calendar";
-import { computeEconomy, kardashev } from "../engine/economy/economy";
-import { tileCenter, worldToTile, neighbors, hexDistance } from "../engine/hex";
+import { builtDensity, computeEconomy, densityLevel, ecoOf, kardashev, packedDensity } from "../engine/economy/economy";
+import { tileCenter, worldToTile, neighbors, hexDistance, minimapPick, minimapTileOrigin } from "../engine/hex";
 import { fromSave, toSave } from "../engine/persistence/save";
 import { addSettlement, bestDistrictTile, makeSurface } from "../engine/generation/world";
-import { techAvailable } from "../engine/turns/turn";
-import { canColonize, findRoute, spawnShip } from "../engine/space/space";
+import { completeQueueItem, techAvailable } from "../engine/turns/turn";
+import { canColonize, explorationReach, findRoute, sensorRange, spawnShip, updateSensors } from "../engine/space/space";
 import { battle } from "../engine/combat/combat";
+import { COUNCIL_INTERVAL, councilTurn, takeCivWorlds } from "../engine/diplomacy/diplomacy";
+import { governorPick } from "../engine/ai/governor";
+import { altitudeDistance, discoveredSystems, distanceToAltitude, inSystemProgress, lodBlend, moonRadius, zoomCeiling } from "../rendering/zoom";
 import { EVENTS } from "../engine/events/events";
 import { makeScenario } from "../engine/simulation/scenario";
 import { TECH_LIST, TECHS } from "../data/technologies";
@@ -73,7 +76,7 @@ describe("commands and turns", () => {
     expect(moon.surveyed).toBe(true); expect(applyCommand(g, { type: "shipAction", ship: colony.id, action: "colonize" })).toBeNull();
     expect(g.worlds.length).toBe(2); expect(g.worlds[1].settlements[0].name).toBe("Tranquility"); expect(computeEconomy(g).settlements.length).toBe(4); end(g, 5); expect(g.worlds[1].settlements[0].population).toBeGreaterThan(0.2);
   });
-  it("rushes with credits and buys minerals", () => { const g = newGame(5), tile = bestDistrictTile(g.worlds[0], 1, "commercial", []); applyCommand(g, { type: "queueDistrict", world: 0, settlement: 1, district: "commercial", tile }); g.stock.credits = 5000; expect(applyCommand(g, { type: "rush", world: 0, settlement: 1 })).toBeNull(); end(g); expect(g.worlds[0].tiles[tile].district).toBe("commercial"); const m = g.stock.minerals; expect(applyCommand(g, { type: "market", minerals: 100 })).toBeNull(); expect(g.stock.minerals).toBe(m + 100); });
+  it("rushes with credits and buys minerals", () => { const g = newGame(5), tile = bestDistrictTile(g.worlds[0], 1, "commercial", []); applyCommand(g, { type: "queueDistrict", world: 0, settlement: 1, district: "commercial", tile }); g.stock.credits = 5000; expect(applyCommand(g, { type: "rush", world: 0, settlement: 1 })).toBeNull(); expect(g.worlds[0].tiles[tile].district).toBe("commercial"); expect(g.worlds[0].settlements[1].queue.length).toBe(0); const m = g.stock.minerals; expect(applyCommand(g, { type: "market", minerals: 100 })).toBeNull(); expect(g.stock.minerals).toBe(m + 100); });
   it("buys an adjacent tile with credits and refuses distant ones", () => { const g = newGame(5), w = g.worlds[0], edge = w.tiles.find(t => t.owner === null && t.terrain !== "deepOcean" && neighbors(t.id, w.cols, w.rows).some(v => w.tiles[v].owner === 0))!, far = w.tiles.find(t => t.owner === null && !neighbors(t.id, w.cols, w.rows).some(v => w.tiles[v].owner !== null))!;
     g.stock.credits = 1000; expect(applyCommand(g, { type: "buyTile", world: 0, settlement: 0, tile: far.id })).not.toBeNull(); expect(applyCommand(g, { type: "buyTile", world: 0, settlement: 0, tile: edge.id })).toBeNull(); expect(edge.owner).toBe(0); expect(g.stock.credits).toBeLessThan(1000); });
   it("founds a new city on the same world with settlers, on Earth and on a colony", () => {
@@ -127,4 +130,134 @@ describe("space, combat and saves", () => {
       for (const sh of g.ships) { expect(g.systems[sh.sys]).toBeDefined(); expect(sh.hp).toBeGreaterThan(0); if (sh.body !== null) expect(g.bodies[sh.body].system).toBe(sh.sys); }
       for (const c of g.civs) { expect(Number.isFinite(c.economy)).toBe(true); expect(Number.isFinite(c.trust)).toBe(true); } }
   }, 120000);
+});
+
+describe("housing, governors and rule fixes", () => {
+  it("houses people in the centre and the organic neighbourhood, and caps residential districts", () => {
+    const g = newGame(2026), w = g.worlds[0], s = w.settlements[0];
+    const before = ecoOf(computeEconomy(g), 0, 0).housing;
+    expect(before).toBeGreaterThan(s.baseHousing + 6);
+    const urban = w.tiles.filter(t => t.owner === 0 && t.urban && !t.district && t.id !== s.tile).length;
+    expect(urban).toBeGreaterThan(0);
+    for (const t of w.tiles) if (t.owner === 0 && t.urban && t.id !== s.tile) t.urban = false;
+    expect(ecoOf(computeEconomy(g), 0, 0).housing).toBeLessThan(before);
+    let placed = w.tiles.filter(t => t.owner === 0 && t.district === "residential").length;
+    g.stock.minerals = 5000;
+    while (placed < 8) {
+      const tile = bestDistrictTile(w, 0, "residential", g.research.known);
+      const err = applyCommand(g, { type: "queueDistrict", world: 0, settlement: 0, district: "residential", tile });
+      if (err) break;
+      s.queue[0].progress = s.queue[0].cost; completeQueueItem(g, w, s); placed++;
+    }
+    expect(w.tiles.filter(t => t.owner === 0 && t.district === "residential").length).toBeLessThanOrEqual(6);
+    expect(bestDistrictTile(w, 0, "residential", g.research.known)).toBe(-1);
+  });
+  it("densifies in place before it will stamp another residential district", () => {
+    const g = newGame(4); learn(g, ...TECH_LIST.filter(t => t.tier >= 3).slice(0, 3).map(t => t.id));
+    expect(densityLevel(g.research.known)).toBeGreaterThan(1);
+    const w = g.worlds[0], s = w.settlements[0]; s.population = 4000; s.density = 1; g.stock.minerals = 500;
+    const pick = governorPick(g, w, s, computeEconomy(g), g.stock.minerals);
+    expect(pick?.kind).toBe("upgrade");
+    expect(applyCommand(g, { type: "upgradeDensity", world: 0, settlement: 0 })).toBeNull();
+    const low = ecoOf(computeEconomy(g), 0, 0).housing;
+    s.queue[0].progress = s.queue[0].cost; completeQueueItem(g, w, s);
+    expect(s.density).toBe(2);
+    expect(builtDensity(s.density, g.research.known)).toBe(2);
+    expect(ecoOf(computeEconomy(g), 0, 0).housing).toBeGreaterThan(low);
+    expect(packedDensity(2, 100)).toBeGreaterThan(packedDensity(1, 100));
+  });
+  it("stops the governor once a city has enough research campuses", () => {
+    const g = newGame(3), w = g.worlds[0], s = w.settlements[0]; g.stock.minerals = 20000;
+    let guard = 0;
+    while (guard++ < 12) {
+      const tile = bestDistrictTile(w, 0, "scientific", []); if (tile < 0) break;
+      w.tiles[tile].district = "scientific"; w.tiles[tile].urban = false;
+      if (w.tiles.filter(t => t.owner === 0 && t.district === "scientific").length >= 4) break;
+    }
+    expect(w.tiles.filter(t => t.owner === 0 && t.district === "scientific").length).toBe(4);
+    const pick = governorPick(g, w, s, computeEconomy(g), g.stock.minerals);
+    expect(pick?.kind === "district" && pick.district === "scientific").toBe(false);
+  });
+  it("keeps the top-bar population equal to the people in your settlements", () => {
+    const g = newGame(2026);
+    const sum = () => g.worlds.filter(w => w.owner === 0).reduce((a, w) => a + w.settlements.reduce((b, s) => b + s.population, 0), 0) / 1000;
+    expect(g.globalPopulation).toBeCloseTo(sum(), 6);
+    end(g, 5);
+    expect(g.globalPopulation).toBeCloseTo(sum(), 6);
+    expect(g.globalPopulation).toBeLessThan(2);
+  });
+  it("gives annexed and integrated worlds to the player", () => {
+    const g = newGame(8), c = g.civs.find(x => !x.human && !x.dormant && x.alive)!;
+    const body = g.bodies[g.systems[c.home].bodies[0]];
+    const w = makeSurface(g.worlds.length, body.id, 11, "terran", 2); w.owner = c.id; body.world = w.id; body.owner = c.id; g.worlds.push(w);
+    takeCivWorlds(g, c.id, 0);
+    expect(w.owner).toBe(0); expect(body.owner).toBe(0); expect(g.systems[c.home].owner).toBe(0);
+    const g2 = newGame(8), c2 = g2.civs.find(x => !x.human && !x.dormant && x.alive)!;
+    const b2 = g2.bodies[g2.systems[c2.home].bodies[0]];
+    const w2 = makeSurface(g2.worlds.length, b2.id, 12, "terran", 2); w2.owner = c2.id; b2.world = w2.id; b2.owner = c2.id; g2.worlds.push(w2);
+    c2.contact = true; c2.status = "alliance"; c2.trust = 95;
+    expect(applyCommand(g2, { type: "diplomacy", civ: c2.id, action: "integrate" })).toBeNull();
+    expect(w2.owner).toBe(0); expect(b2.owner).toBe(0);
+  });
+  it("lets defense bases win a battle, including a rival's", () => {
+    const g = newGame(6), foe = g.civs.find(c => !c.human && !c.dormant && c.alive)!;
+    foe.contact = true; foe.status = "war";
+    spawnShip(g, foe.id, "ai:corvette", 0, null);
+    const home = battle(g, 0, 0, foe.id)!;
+    expect(home.winner).toBe(0);
+    const away = newGame(6), foe2 = away.civs.find(c => !c.human && !c.dormant && c.alive)!;
+    foe2.contact = true; foe2.status = "war";
+    spawnShip(away, 0, "ai:corvette", foe2.home, null);
+    const fought = battle(away, foe2.home, 0, foe2.id)!;
+    expect(fought).not.toBeNull();
+    expect(fought.winner).toBe(foe2.id);
+  });
+  it("holds a Council election every 25 turns", () => {
+    const g = newGame(3), voter = g.civs.find(c => !c.human && !c.dormant && c.alive)!;
+    voter.contact = true; g.council.formed = true; g.council.nextVote = g.turn;
+    councilTurn(g);
+    expect(COUNCIL_INTERVAL).toBe(25);
+    expect(g.council.nextVote).toBe(g.turn + 25);
+  });
+  it("maps odd minimap rows with the half-hex shift", () => {
+    const S = 4, cols = 56, rows = 36, col = 3, row = 1;
+    const [x, y] = minimapTileOrigin(col, row, S);
+    expect(x).toBe(col * S + S / 2);
+    expect(minimapPick(x + S * 0.75, y + 0.4, S, cols, rows)).toBe(row * cols + col);
+    // The right half of an odd row sits in the next column if the half-hex shift is ignored.
+    expect(Math.floor((x + S * 0.75) / S)).not.toBe(col);
+    const [ex, ey] = minimapTileOrigin(4, 0, S);
+    expect(ex).toBe(4 * S);
+    expect(minimapPick(ex + 0.2, ey + 0.2, S, cols, rows)).toBe(4);
+  });
+});
+
+describe("exploration-gated zoom", () => {
+  it("uses a logarithmic altitude and clamps the view to what has been discovered", () => {
+    expect(altitudeDistance(0)).toBeLessThan(altitudeDistance(1));
+    expect(altitudeDistance(1)).toBeLessThan(altitudeDistance(2));
+    expect(altitudeDistance(4)).toBeGreaterThan(altitudeDistance(3));
+    expect(distanceToAltitude(altitudeDistance(1.5))).toBeCloseTo(1.5, 5);
+    expect(zoomCeiling(28)).toBeGreaterThanOrEqual(2);
+    expect(zoomCeiling(28)).toBeLessThan(zoomCeiling(100));
+    expect(zoomCeiling(1e9)).toBe(4);
+    const low = lodBlend(0), high = lodBlend(4), mid = lodBlend(1);
+    expect(low.surface).toBeGreaterThan(0.9); expect(high.galaxy).toBeGreaterThan(0.9); expect(high.surface).toBe(0);
+    expect(mid.surface).toBeGreaterThan(0); expect(mid.orbit).toBeGreaterThan(0);
+    const g = newGame(2);
+    const hidden = g.systems.filter(s => !s.seen);
+    expect(hidden.length).toBeGreaterThan(0);
+    expect(discoveredSystems(g.systems).every(s => s.seen)).toBe(true);
+    expect(discoveredSystems(g.systems).some(s => s.id === hidden[0].id)).toBe(false);
+    const far = g.systems.filter(s => !s.seen).sort((a, b) => Math.hypot(b.x, b.y) - Math.hypot(a.x, a.y))[0];
+    const before = explorationReach(g);
+    spawnShip(g, 0, "probe", far.id, null); updateSensors(g);
+    expect(far.seen).toBe(true);
+    expect(explorationReach(g)).toBeGreaterThan(before);
+    expect(zoomCeiling(explorationReach(g))).toBeGreaterThanOrEqual(zoomCeiling(sensorRange(g)));
+    expect(moonRadius(1, 1, 5)).not.toBeCloseTo(2.1, 1);
+    expect(moonRadius(1, 1, 5)).not.toBeCloseTo(moonRadius(2, 3, 9), 2);
+    expect(inSystemProgress(2, 2)).toBe(0);
+    expect(inSystemProgress(1, 2)).toBeCloseTo(0.5, 5);
+  });
 });

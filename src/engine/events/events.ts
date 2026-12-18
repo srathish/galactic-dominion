@@ -1,4 +1,4 @@
-import { civSystems, peacePrice } from "../diplomacy/diplomacy";
+import { peacePrice, takeCivWorlds } from "../diplomacy/diplomacy";
 import { AI_CLASSES, contact, knows, note, roll, spawnShip, sysDist } from "../space/space";
 import type { GameState } from "../types";
 
@@ -64,7 +64,7 @@ export const EVENTS: EventDef[] = [
       { label: "No deal", note: "Nothing changes.", run: () => {} }] },
   { id: "conquest", title: "A homeworld has fallen", text: (g, d) => `You hold the home system of ${g.civs[d].name}. What becomes of them?`,
     choices: [
-      { label: "Annex everything", note: "All their systems become yours. -12 stability.", run: (g, d) => { for (const s of civSystems(g, d)) { s.owner = 0; for (const b of s.bodies) if (g.bodies[b].owner === d) g.bodies[b].owner = 0; } g.civs[d].alive = false; g.ships = g.ships.filter(x => x.civ !== d); g.stability -= 12; note(g, `${g.civs[d].name} has been annexed.`); } },
+      { label: "Annex everything", note: "All their systems become yours. -12 stability.", run: (g, d) => { takeCivWorlds(g, d, 0); g.civs[d].alive = false; g.ships = g.ships.filter(x => x.civ !== d); g.stability -= 12; note(g, `${g.civs[d].name} has been annexed.`); } },
       { label: "Install a puppet government", note: "They become your vassal and pay tribute.", run: (g, d) => { const c = g.civs[d]; c.status = "vassal"; c.treaties.trade = true; c.trust = 0; g.systems[c.home].owner = d; for (const b of g.systems[c.home].bodies) if (g.bodies[b].owner === 0 && g.bodies[b].world === null && b !== 0) g.bodies[b].owner = d; } },
       { label: "Release them", note: "Peace, +40 trust and +100 influence.", run: (g, d) => { const c = g.civs[d]; c.status = "peace"; c.trust = Math.max(c.trust, 0) + 40; g.systems[c.home].owner = d; g.stock.influence += 100; } }] }
 ];

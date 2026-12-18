@@ -10,9 +10,20 @@ export const hostile = (g: GameState, a: number, b: number): boolean => {
 interface Unit { ship: Ship | null; hp: number; max: number; atk: number; weapon: string | null; defense: string | null; }
 function side(g: GameState, civ: number, sys: number): Unit[] {
   const units: Unit[] = g.ships.filter(s => s.civ === civ && s.sys === sys && !s.transit).map(s => { const st = shipStats(g, s); return { ship: s, hp: s.hp, max: st.maxHp, atk: st.atk, weapon: st.weapon, defense: st.defense }; });
-  if (g.systems[sys].owner === civ && civ === 0) { let bases = 0; for (const b of g.systems[sys].bodies) { const w = g.bodies[b].world; if (w !== null && g.worlds[w].owner === 0) bases += g.worlds[w].tiles.filter(t => t.district === "military").length; }
-    if (sys === 0) bases += 2 + Math.floor(g.research.known.length / 12);   // the home system always has some orbital defenses
-    for (let i = 0; i < bases; i++) units.push({ ship: null, hp: 160, max: 160, atk: 24, weapon: "kinetic", defense: "armor" }); }
+  if (g.systems[sys].owner === civ) {
+    let bases = 0;
+    if (civ === 0) {
+      for (const b of g.systems[sys].bodies) { const w = g.bodies[b].world; if (w !== null && g.worlds[w].owner === 0) bases += g.worlds[w].tiles.filter(t => t.district === "military").length; }
+      if (sys === 0) bases += 2 + Math.floor(g.research.known.length / 12);   // the home system always has some orbital defenses
+    } else {
+      const c = g.civs[civ];
+      const held = g.systems[sys].bodies.filter(b => g.bodies[b].owner === civ).length;
+      bases = Math.max(1, Math.round((c?.tech ?? 1) * 1.4) + Math.min(2, held));
+      if (c && c.home === sys) bases += 2;
+    }
+    const hp = civ === 0 ? 160 : 130, atk = civ === 0 ? 24 : 18;
+    for (let i = 0; i < bases; i++) units.push({ ship: null, hp, max: hp, atk, weapon: "kinetic", defense: "armor" });
+  }
   return units;
 }
 /** One turn of fighting between two civilizations in a system: up to five rounds of simultaneous fire. */
@@ -32,8 +43,8 @@ export function battle(g: GameState, sys: number, a: number, b: number): BattleR
     report.rounds.push({ aHp: Math.round(total(A)), bHp: Math.round(total(B)), aDmg: Math.round(aDmg), bDmg: Math.round(bDmg) });
   }
   for (const [units, key] of [[A, "aLost"], [B, "bLost"]] as const) for (const u of units) { if (!u.ship) continue; if (u.hp <= 0) { g.ships.splice(g.ships.indexOf(u.ship), 1); report[key]++; } else u.ship.hp = Math.round(u.hp); }
-  const aAlive = A.some(u => u.hp > 0 && u.ship), bAlive = B.some(u => u.hp > 0 && (u.ship || b === g.systems[sys].owner));
-  report.winner = aAlive && !B.some(u => u.hp > 0) ? a : bAlive && !A.some(u => u.hp > 0) ? b : null;
+  const aUp = A.some(u => u.hp > 0), bUp = B.some(u => u.hp > 0);
+  report.winner = aUp && !bUp ? a : bUp && !aUp ? b : null;
   g.battles.unshift(report); if (g.battles.length > 12) g.battles.length = 12;
   if (a === 0 || b === 0) { const foe = g.civs[a === 0 ? b : a], lost = a === 0 ? report.aLost : report.bLost, killed = a === 0 ? report.bLost : report.aLost; contact(g, foe.id, "Battle");
     note(g, `Battle at ${g.systems[sys].name} against ${foe.name}: you lost ${lost} ship${lost === 1 ? "" : "s"} and destroyed ${killed}.`, report.winner === 0 ? "good" : "warn"); g.stats.battles = (g.stats.battles ?? 0) + 1; }
@@ -46,8 +57,9 @@ export function resolveCombat(g: GameState) {
     for (let i = 0; i < civs.length; i++) for (let j = i + 1; j < civs.length; j++) if (hostile(g, civs[i], civs[j])) battle(g, s.id, civs[i], civs[j]);
     if (s.owner === null) continue;
     const armed = (c: number) => g.ships.some(x => x.civ === c && x.sys === s.id && !x.transit && shipStats(g, x).atk > 0);
+    const defended = (c: number) => armed(c) || side(g, c, s.id).some(u => u.hp > 0 && u.ship === null);
     const invader = [...new Set(g.ships.filter(x => x.sys === s.id && !x.transit).map(x => x.civ))].find(c => hostile(g, c, s.owner!) && armed(c));
-    if (invader === undefined || armed(s.owner) || (s.owner === 0 && side(g, 0, s.id).some(u => u.hp > 0))) { s.siege = 0; s.siegeBy = null; continue; }
+    if (invader === undefined || defended(s.owner)) { s.siege = 0; s.siegeBy = null; continue; }
     s.siege = s.siegeBy === invader ? s.siege + 1 : 1; s.siegeBy = invader;
     const need = (s.owner === 0 && knows(g, "planetaryShields") ? 6 : 3) + (s.id === 0 ? 3 : 0);
     if (s.owner === 0 && s.siege === 1) note(g, `${g.civs[invader].name} is besieging ${s.name}. It falls in ${need - 1} turns unless you break the siege.`, "warn");

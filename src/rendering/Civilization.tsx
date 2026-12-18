@@ -30,7 +30,9 @@ function windowMaterial(): THREE.MeshStandardMaterial {
       float win = wside * step(0.2, wf.x) * step(wf.x, 0.8) * step(0.28, wf.y) * step(wf.y, 0.78);
       float lit = step(0.7, whash(floor(wuv)));
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.09, 0.15, 0.23), win * 0.85);`).replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-      totalEmissiveRadiance += vec3(1.0, 0.82, 0.55) * win * lit * 0.5;`);
+      float day = max(dot(normalize(vWNorm), normalize(vec3(0.48, 0.82, 0.3))), 0.0);
+      float glow = win * lit * (1.0 - smoothstep(0.08, 0.62, day));
+      totalEmissiveRadiance += vec3(1.0, 0.82, 0.55) * glow * 0.42;`);
   };
   return mat;
 }
@@ -45,7 +47,15 @@ const emptyParts = (): Parts => ({ box: [], cyl: [], cone4: [], cone12: [], sphe
 /** Cities, districts, construction sites, plus the smoke and turbines that move. */
 /** Publishes where each city's name plate should sit. */
 export function CityLabels({ field, game }: { field: Field; game: GameState }) {
-  useEffect(() => { for (const s of game.settlements) labelPos.set(`c${game.id}:${s.id}`, new THREE.Vector3(field.cx[s.tile], field.top(s.tile) + 1.9, field.cz[s.tile])); return () => { for (const s of game.settlements) labelPos.delete(`c${game.id}:${s.id}`); }; }, [field, game.settlements.length, game.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const cap = densityLevel(game.research.known);
+    for (const s of game.settlements) {
+      const local = Math.min(cap, s.density ?? 1);
+      const sky = 1.35 + Math.min(2.6, Math.log2(1 + s.population / 18) * 0.55) + (local - 1) * 0.32 + (s.capital && local >= 4 ? 0.85 : 0);
+      labelPos.set(`c${game.id}:${s.id}`, new THREE.Vector3(field.cx[s.tile], field.top(s.tile) + sky, field.cz[s.tile]));
+    }
+    return () => { for (const s of game.settlements) labelPos.delete(`c${game.id}:${s.id}`); };
+  }, [field, game]);
   return null;
 }
 /** A rocket lifting off from the spaceport when a ship is launched. */
@@ -71,24 +81,58 @@ export function LaunchFx({ field, game }: { field: Field; game: GameState }) {
 }
 
 export function Settlements({ field, game }: { field: Field; game: GameState }) {
-  const key = useMemo(() => game.id + (game.evolution ?? "") + densityLevel(game.research.known) + game.tiles.map(t => (t.urban ? "u" : "") + (t.district ?? "")).join("|") + game.settlements.map(s => Math.floor(s.population / 6) + ":" + s.queue.map(q => q.tile).join(",")).join("|"), [game]);
+  const key = useMemo(() => game.id + (game.evolution ?? "") + densityLevel(game.research.known) + game.tiles.map(t => (t.urban ? "u" : "") + (t.district ?? "")).join("|") + game.settlements.map(s => (s.density ?? 1) + ":" + Math.floor(s.population / 4) + ":" + s.queue.map(q => q.tile).join(",")).join("|"), [game]);
   const built = useMemo(() => {
-    const dens = densityLevel(game.research.known), P = emptyParts(), smoke: [number, number, number][] = [], turbines: [number, number, number][] = [], R = (id: number, k: number) => hash2(id, k, field.seed + 5);
+    const dens = densityLevel(game.research.known), P = emptyParts(), smoke: [number, number, number][] = [], turbines: [number, number, number][] = [], ground: Inst[] = [], streets: Inst[] = [], R = (id: number, k: number) => hash2(id, k, field.seed + 5);
+    const heroes = new Set<number>();
+    for (const s of game.settlements) {
+      const local = Math.min(dens, s.density ?? 1);
+      if (local >= 4) heroes.add(s.tile);
+      if (local >= 5) {
+        const res = game.tiles.filter(t => t.owner === s.id && t.district === "residential").sort((a, b) => hexDistance(a.id, s.tile, field.cols) - hexDistance(b.id, s.tile, field.cols) || a.id - b.id);
+        if (res[0] && res[0].id !== s.tile) heroes.add(res[0].id);
+      }
+    }
     for (const t of game.tiles) {
       const x0 = field.cx[t.id], z0 = field.cz[t.id], rot = R(t.id, 1) * Math.PI * 2, cs = Math.cos(rot), sn = Math.sin(rot);
       const at = (lx: number, lz: number): [number, number, number] => { const x = x0 + lx * cs - lz * sn, z = z0 + lx * sn + lz * cs; return [x, field.heightAt(x, z), z]; };
       const add = (kind: keyof Parts, lx: number, ly: number, lz: number, sx: number, sy: number, sz: number, c: THREE.ColorRepresentation, ry = 0, rx = 0) => { const [x, y, z] = at(lx, lz); P[kind].push({ p: [x, y + ly, z], s: [sx, sy, sz], ry: -rot + ry, rx, c }); };
-      if (t.urban) {
-        const s = game.settlements[t.owner!]; if (!s) continue; const d = hexDistance(t.id, s.tile, field.cols), scale = Math.min(3.4, (0.75 + Math.log2(1 + s.population / 30) * 0.42) * (1 + (dens - 1) * 0.3));
-        // dense low-rise blocks with warm roofs, rising to towers in the middle of the capital tile
-        for (let gx = -4; gx <= 4; gx++) for (let gz = -4; gz <= 4; gz++) {
-          const lx = gx * 0.18 + (R(t.id, 90 + gx * 11 + gz) - 0.5) * 0.03, lz = gz * 0.18 + (R(t.id, 95 + gx * 11 + gz) - 0.5) * 0.03; if (Math.hypot(lx, lz) > 0.82 || gx === 0 || gz === 0 || R(t.id, 100 + gx * 11 + gz) < 0.1) continue;
-          const r = R(t.id, 200 + gx * 11 + gz), core = Math.max(0, 1 - Math.hypot(lx, lz) / 0.55), w = 0.115 + R(t.id, 300 + gx * 11 + gz) * 0.04, ry = (R(t.id, 350 + gx * 11 + gz) - 0.5) * 0.25;
-          const h = (d === 0 ? 0.07 + r * 0.12 + core * core * (0.25 + r * 0.6) : 0.05 + r * (d === 1 ? 0.16 : 0.1)) * scale, pal = (game.evolution && PATH_COLORS[game.evolution]) || (dens >= 3 ? FUTURE_WALLS : h > 0.3 ? TOWER_COLORS : WALLS);
-          add("tower", lx, h / 2, lz, w, h, w, pal[Math.floor(R(t.id, 400 + gx * 11 + gz) * pal.length)], ry);
-          if (h <= 0.3 && !game.evolution && dens < 3) add("cone4", lx, h + 0.03, lz, w * 1.12, 0.06, w * 1.12, ROOFS[Math.floor(R(t.id, 450 + gx * 11 + gz) * ROOFS.length)], ry + Math.PI / 4);
-          else if (h > 0.6) add("box", lx, h + 0.03, lz, w * 0.4, 0.06, w * 0.4, "#59616b");
-          if (h > 0.85) add("cyl", lx, h + 0.16, lz, 0.012, 0.22, 0.012, "#d7dbe0");
+      const neighborhood = (t.urban && !t.district) || t.district === "residential";
+      const city = t.owner !== null && t.owner >= 0 ? game.settlements[t.owner] : null;
+      if (neighborhood && city) {
+        const d = hexDistance(t.id, city.tile, field.cols), local = Math.min(dens, city.density ?? 1), pop = city.population, hero = heroes.has(t.id);
+        ground.push({ p: [x0, field.heightAt(x0, z0) + 0.018, z0], s: [1.88, 0.03, 1.88], c: d >= 3 ? "#b7c49a" : d === 0 ? "#cfc6b4" : R(t.id, 7) > 0.5 ? "#d8ceb8" : "#c9bea8" });
+        const band = d <= 0 ? 1 : d === 1 ? 0.62 : d === 2 ? 0.34 : 0.16;
+        const rise = (0.72 + Math.min(1.35, Math.log2(1 + pop / 28) * 0.38)) * (0.78 + local * 0.11);
+        const pal = (game.evolution && PATH_COLORS[game.evolution]) || (local >= 3 ? FUTURE_WALLS : TOWER_COLORS);
+        if (hero) {
+          const hs = 0.95 + R(t.id, 78) * 0.4, g0 = pal[Math.floor(R(t.id, 79) * pal.length)], g1 = pal[Math.floor(R(t.id, 80) * pal.length)];
+          add("cyl", 0, 0.03, 0, 1.2, 0.05, 1.2, "#e4ddd0");
+          add("tower", 0, 0.28 * hs, 0, 0.72, 0.56 * hs, 0.72, g0);
+          add("tower", 0, 0.78 * hs, 0, 0.48, 0.42 * hs, 0.48, g1);
+          add("tower", 0, 1.16 * hs, 0, 0.3, 0.32 * hs, 0.3, g0);
+          add("sphere", 0, 1.36 * hs, 0, 0.26, 0.14, 0.26, "#6ea86a");
+        } else {
+          const count = d === 0 ? 7 : d === 1 ? 5 : d === 2 ? 4 : 2;
+          for (let i = 0; i < count; i++) {
+            const a = R(t.id, 20 + i) * Math.PI * 2, rad = d === 0 ? R(t.id, 40 + i) * 0.42 : 0.12 + R(t.id, 40 + i) * (d >= 3 ? 0.32 : 0.5);
+            const lx = Math.cos(a) * rad, lz = Math.sin(a) * rad; if (Math.hypot(lx, lz) > 0.78) continue;
+            const style = Math.floor(R(t.id, 60 + i) * 4), h = Math.max(0.08, band * rise * (0.72 + R(t.id, 70 + i) * 0.55) * (style === 2 ? 1.28 : 1));
+            const w = (d >= 3 ? 0.09 : 0.13) + R(t.id, 80 + i) * 0.07, ry = (R(t.id, 110 + i) - 0.5) * 0.8;
+            const c0 = pal[Math.floor(R(t.id, 90 + i) * pal.length)], c1 = pal[Math.floor(R(t.id, 100 + i) * pal.length)];
+            add("box", lx, 0.03, lz, w * 1.35, 0.055, w * 1.35, "#d9d0c2", ry);
+            if (d >= 3 && style !== 2) { add("box", lx, 0.08, lz, w, 0.1, w * 0.82, WALLS[i % WALLS.length], ry); add("cone4", lx, 0.16, lz, w * 1.12, 0.08, w * 0.95, ROOFS[i % ROOFS.length], ry + Math.PI / 4); }
+            else if (style === 0) { add("tower", lx, h * 0.5, lz, w, h, w * 0.72, c0, ry); add("box", lx, h + 0.02, lz, w * 0.5, 0.035, w * 0.28, "#9aa3ad", ry); }
+            else if (style === 1) { add("tower", lx, h * 0.28, lz, w * 1.05, h * 0.56, w * 1.05, c0, ry); add("tower", lx, h * 0.72, lz, w * 0.68, h * 0.38, w * 0.68, c1, ry); }
+            else if (style === 2) { add("taper", lx, h * 0.55, lz, w * 0.42, h, w * 0.42, c0, ry); add("cyl", lx, h + 0.1, lz, 0.012, 0.2, 0.012, "#e6ebf0"); }
+            else { add("tower", lx - w * 0.22, h * 0.4, lz, w * 0.52, h * 0.8, w * 0.66, c0, ry); add("tower", lx + w * 0.26, h * 0.22, lz + w * 0.08, w * 0.38, h * 0.44, w * 0.42, c1, ry); add("box", lx, h * 0.32, lz, w * 0.85, 0.03, w * 0.18, "#c5ced6", ry); }
+          }
+          const trees = d >= 3 ? 5 : d === 2 ? 3 : d === 1 ? 1 : 0;
+          for (let i = 0; i < trees; i++) {
+            const a = R(t.id, 200 + i) * Math.PI * 2, rad = 0.32 + R(t.id, 220 + i) * 0.4, lx = Math.cos(a) * rad, lz = Math.sin(a) * rad, th = 0.16 + R(t.id, 240 + i) * 0.16;
+            add("cyl", lx, th * 0.22, lz, 0.025, th * 0.45, 0.025, "#5b4632");
+            add("cone12", lx, th * 0.7, lz, th * 0.42, th, th * 0.42, R(t.id, 260 + i) > 0.5 ? "#3e7a34" : "#4f9144");
+          }
         }
       }
       const queued = game.settlements.some(s => s.queue.some(q => q.tile === t.id));
@@ -121,17 +165,6 @@ export function Settlements({ field, game }: { field: Field; game: GameState }) 
         }
       } else
       switch (t.district as DistrictId | null) {
-        case "residential": {
-          const WALL = ["#efe6d6", "#e2d7c4", "#f3eee6"], GLASS = (game.evolution && PATH_COLORS[game.evolution]) || TOWER_COLORS;
-          if (dens === 1) { for (let i = 0; i < 12; i++) { const lx = ((i % 4) - 1.5) * 0.3, lz = (Math.floor(i / 4) - 1) * 0.36 + (R(t.id, 20 + i) - 0.5) * 0.06; add("box", lx, 0.05, lz, 0.16, 0.1, 0.13, WALL[i % 3]); add("cone4", lx, 0.135, lz, 0.2, 0.08, 0.17, ["#a4553e", "#8a5a48", "#6f7c86"][i % 3], Math.PI / 4); } add("tower", 0.55, 0.16, 0.0, 0.14, 0.32, 0.14, "#d8d2c6"); }
-          else if (dens === 2) { for (let i = 0; i < 8; i++) { const lx = ((i % 4) - 1.5) * 0.32, lz = (Math.floor(i / 4) - 0.5) * 0.62, h = 0.24 + R(t.id, 20 + i) * 0.14; add("tower", lx, h / 2, lz, 0.2, h, 0.34, WALL[i % 3]); add("box", lx, h + 0.012, lz, 0.21, 0.024, 0.35, "#8f8a80"); } }
-          else if (dens === 3) { for (let i = 0; i < 7; i++) { const a = (i / 7) * Math.PI * 2 + R(t.id, 30) * 6, rad = i === 0 ? 0 : 0.52, lx = Math.cos(a) * rad, lz = Math.sin(a) * rad, h = (i === 0 ? 0.95 : 0.5) + R(t.id, 20 + i) * 0.35; add("tower", lx, h / 2, lz, 0.2, h, 0.2, GLASS[i % GLASS.length]); add("box", lx, h + 0.02, lz, 0.1, 0.04, 0.1, "#59616b"); } }
-          else if (dens === 4) { for (let i = 0; i < 4; i++) { const lx = (i % 2 ? 0.38 : -0.38), lz = (i < 2 ? -0.38 : 0.38), h = 1.1 + R(t.id, 20 + i) * 0.7; add("tower", lx, h * 0.3, lz, 0.4, h * 0.6, 0.4, GLASS[i % GLASS.length]); add("tower", lx, h * 0.8, lz, 0.27, h * 0.4, 0.27, GLASS[(i + 1) % GLASS.length]); add("cyl", lx, h + 0.15, lz, 0.014, 0.3, 0.014, "#d7dbe0"); } add("box", 0, 0.5, 0, 0.8, 0.05, 0.08, "#9aa3ad"); add("box", 0, 0.5, 0, 0.08, 0.05, 0.8, "#9aa3ad"); }
-          else { const k = Math.floor(v * 3), hs = 0.8 + R(t.id, 78) * 0.6, g0 = GLASS[Math.floor(R(t.id, 79) * GLASS.length)], g1 = GLASS[Math.floor(R(t.id, 80) * GLASS.length)];
-            if (k === 0) { add("tower", 0, 0.3 * hs, 0, 1.15, 0.6 * hs, 1.15, g0); add("tower", 0, 0.85 * hs, 0, 0.82, 0.5 * hs, 0.82, g1); add("tower", 0, 1.35 * hs, 0, 0.5, 0.5 * hs, 0.5, g0); add("sphere", 0, 1.62 * hs, 0, 0.42, 0.3, 0.42, "#4f9f4a"); for (const [lx, lz] of [[-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]]) add("sphere", lx, 0.62 * hs, lz, 0.2, 0.12, 0.2, "#4f9f4a"); }
-            else if (k === 1) { const h = 1.9 * hs; add("cyl", 0, h / 2, 0, 0.62, h, 0.62, "#dfe9f2"); for (let i = 1; i <= 3; i++) { add("cyl", 0, (h * i) / 4, 0, 0.95 - i * 0.1, 0.05, 0.95 - i * 0.1, HULL); add("cyl", 0, (h * i) / 4 + 0.04, 0, 0.9 - i * 0.1, 0.03, 0.9 - i * 0.1, "#4f9f4a"); } add("sphere", 0, h, 0, 0.62, 0.4, 0.62, GLOW); add("cyl", 0, h + 0.4, 0, 0.014, 0.5, 0.014, HULL); }
-            else { const h = 1.6 * hs; add("tower", -0.3, h / 2, 0, 0.28, h, 0.95, g0); add("tower", 0.3, h * 0.42, 0, 0.28, h * 0.84, 0.95, g1); add("box", 0, h * 0.5, 0.2, 0.36, 0.06, 0.2, HULL); add("box", 0, h * 0.72, -0.25, 0.36, 0.06, 0.2, HULL); add("box", -0.3, h + 0.03, 0, 0.3, 0.06, 0.97, "#4f9f4a"); add("box", 0.3, h * 0.84 + 0.03, 0, 0.3, 0.06, 0.97, "#4f9f4a"); add("cyl", 0, 0.03, 0, 1.3, 0.06, 1.3, HULL); } }
-          if (dens < 5) { add("sphere", -0.66, 0.09, 0.1, 0.16, 0.16, 0.16, "#4f8f3f"); add("sphere", 0.66, 0.08, -0.3, 0.13, 0.13, 0.13, "#4f8f3f"); } break; }
         case "commercial":
           for (let i = 0; i < 7; i++) { const a = (i / 7) * Math.PI * 2, r = i === 0 ? 0 : 0.42, h = i === 0 ? 0.75 : 0.3 + R(t.id, 30 + i) * 0.3; add("tower", Math.cos(a) * r, h / 2, Math.sin(a) * r, 0.2, h, 0.2, ["#9fc0e6", "#b8c7d8", "#8fb0d6"][i % 3]); }
           add("cyl", 0, 0.012, 0, 1.05, 0.024, 1.05, "#b9b6ae"); break;
@@ -171,14 +204,36 @@ export function Settlements({ field, game }: { field: Field; game: GameState }) 
           add("box", 0, 0.07, 0, 0.8, 0.14, 0.5, "#efe9db"); add("box", 0, 0.17, 0, 0.5, 0.08, 0.36, "#e6dfcf"); add("cyl", 0, 0.27, 0, 0.26, 0.14, 0.26, "#f3eee2"); add("sphere", 0, 0.35, 0, 0.26, 0.24, 0.26, "#e2b24a"); add("cyl", 0, 0.52, 0, 0.012, 0.16, 0.012, "#f6f1e6");
           for (let i = -3; i <= 3; i++) add("cyl", i * 0.1, 0.1, 0.27, 0.025, 0.2, 0.025, "#fbf8f0"); add("cyl", 0, 0.012, 0.55, 0.5, 0.024, 0.3, "#cfc9bb"); break;
       }
+      if (t.district && t.district !== "residential" && t.district !== "aerospace" && t.district !== "industrial") {
+        for (let i = 0; i < 2; i++) { const a = R(t.id, 500 + i) * 6.28, rad = 0.62; add("cyl", Math.cos(a) * rad, 0.05, Math.sin(a) * rad, 0.02, 0.1, 0.02, "#5b4632"); add("cone12", Math.cos(a) * rad, 0.16, Math.sin(a) * rad, 0.1, 0.2, 0.1, "#3f7d33"); }
+      }
+    }
+    const linked = new Set<string>();
+    const pave = (a: number, b: number) => {
+      const stamp = a < b ? a + ":" + b : b + ":" + a; if (linked.has(stamp)) return; linked.add(stamp);
+      const x1 = field.cx[a], z1 = field.cz[a], x2 = field.cx[b], z2 = field.cz[b], mx = (x1 + x2) / 2, mz = (z1 + z2) / 2;
+      const len = Math.hypot(x2 - x1, z2 - z1), ang = Math.atan2(x2 - x1, z2 - z1);
+      const y = Math.max(field.heightAt(x1, z1), field.heightAt(x2, z2), field.heightAt(mx, mz)) + 0.04;
+      streets.push({ p: [mx, y, mz], s: [0.1, 0.016, len * 0.96], ry: ang, c: "#3a3e46" }, { p: [mx, y + 0.01, mz], s: [0.012, 0.008, len * 0.96], ry: ang, c: "#e4dcc8" });
+    };
+    for (const t of game.tiles) {
+      if (!t.urban && !t.district) continue;
+      const city = t.owner !== null && t.owner >= 0 ? game.settlements[t.owner] : null; if (!city) continue;
+      const near = neighbors(t.id, field.cols, field.rows).map(v => game.tiles[v]).filter(o => o && (o.urban || o.district) && o.owner === t.owner);
+      near.sort((a, b) => hexDistance(a.id, city.tile, field.cols) - hexDistance(b.id, city.tile, field.cols) || a.id - b.id);
+      if (near[0]) pave(t.id, near[0].id);
+      const ring = near.find(o => hexDistance(o.id, city.tile, field.cols) === hexDistance(t.id, city.tile, field.cols));
+      if (ring) pave(t.id, ring.id);
     }
     const std = (o: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ roughness: 0.8, ...o });
-    const meshes = [instanced(new THREE.BoxGeometry(1, 1, 1), std(), P.box), instanced(new THREE.CylinderGeometry(0.5, 0.5, 1, 14), std(), P.cyl), instanced(new THREE.ConeGeometry(0.7, 1, 4), std(), P.cone4), instanced(new THREE.ConeGeometry(0.5, 1, 14), std(), P.cone12),
+    const meshes = [instanced(new THREE.CylinderGeometry(0.5, 0.5, 1, 6).rotateY(Math.PI / 6), std({ roughness: 0.96, polygonOffset: true, polygonOffsetFactor: -1 }), ground, false),
+      instanced(new THREE.BoxGeometry(1, 1, 1), std({ roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -3 }), streets, false),
+      instanced(new THREE.BoxGeometry(1, 1, 1), std(), P.box), instanced(new THREE.CylinderGeometry(0.5, 0.5, 1, 14), std(), P.cyl), instanced(new THREE.ConeGeometry(0.7, 1, 4), std(), P.cone4), instanced(new THREE.ConeGeometry(0.5, 1, 14), std(), P.cone12),
       instanced(new THREE.SphereGeometry(0.5, 16, 10), std({ roughness: 0.6 }), P.sphere), instanced(new THREE.CylinderGeometry(0.32, 0.5, 1, 14), std(), P.taper), instanced(new THREE.BoxGeometry(1, 1, 1), windowMaterial(), P.tower)];
     const puffs: Inst[] = []; smoke.forEach(() => { for (let i = 0; i < 6; i++) puffs.push({ p: [0, -5, 0], s: [0.1, 0.1, 0.1], c: "#e9edf0" }); });
-    const smokeMesh = instanced(new THREE.IcosahedronGeometry(0.5, 1), new THREE.MeshStandardMaterial({ color: "#eef1f3", transparent: true, opacity: 0.55, depthWrite: false, roughness: 1 }), puffs, false);
+    const smokeMesh = instanced(new THREE.IcosahedronGeometry(0.5, 1), new THREE.MeshStandardMaterial({ color: "#eef1f3", transparent: true, opacity: 0.55, depthWrite: false, roughness: 1 }), puffs, false, false);
     const blades: Inst[] = []; turbines.forEach(() => { for (let i = 0; i < 3; i++) blades.push({ p: [0, -5, 0], s: [0.02, 0.22, 0.012], c: "#ffffff" }); });
-    const bladeMesh = instanced(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), std(), blades, false);
+    const bladeMesh = instanced(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), std(), blades, false, false);
     return { meshes, smoke, smokeMesh, turbines, bladeMesh };
   }, [field, key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { for (const m of [...built.meshes, built.smokeMesh, built.bladeMesh]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } }, [built]);
@@ -217,7 +272,7 @@ export function Overlays({ field, game, layer, selected, hover, placing, placing
         const ax = cx + CORNER[k][0], az = cz + CORNER[k][1], bx = cx + CORNER[(k + 1) % 6][0], bz = cz + CORNER[(k + 1) % 6][1], mx = (ax + bx) / 2, mz = (az + bz) / 2;
         const other = neighbors(t.id, field.cols, field.rows).find(v => Math.hypot(field.cx[v] - (2 * mx - cx), field.cz[v] - (2 * mz - cz)) < 0.2);
         if (other !== undefined && game.tiles[other].owner === t.owner) continue;
-        const ya = Math.max(0.01, field.cornerY[field.cornerIndex[t.id * 6 + k]]) + 0.05, yb = Math.max(0.01, field.cornerY[field.cornerIndex[t.id * 6 + ((k + 1) % 6)]]) + 0.07, w = 0.13;
+        const ya = Math.max(0.01, field.cornerY[field.cornerIndex[t.id * 6 + k]]) + 0.08, yb = Math.max(0.01, field.cornerY[field.cornerIndex[t.id * 6 + ((k + 1) % 6)]]) + 0.1, w = 0.16;
         const iax = ax + (cx - ax) * w, iaz = az + (cz - az) * w, ibx = bx + (cx - bx) * w, ibz = bz + (cz - bz) * w;
         pos.push(ax, ya, az, bx, yb, bz, ibx, yb, ibz, ax, ya, az, ibx, yb, ibz, iax, ya, iaz);
       }
@@ -248,12 +303,16 @@ export function Overlays({ field, game, layer, selected, hover, placing, placing
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.Float32BufferAttribute(col, 4)); return g;
   }, [field, game, placing, placingFor]);
   const ringGeo = useMemo(() => new THREE.RingGeometry(0.8, 0.97, 6, 1).rotateX(-Math.PI / 2).rotateY(Math.PI / 6), []);
+  useEffect(() => () => { borders.dispose(); }, [borders]);
+  useEffect(() => () => { tint?.dispose(); }, [tint]);
+  useEffect(() => () => { sites?.dispose(); }, [sites]);
+  useEffect(() => () => { markers.geometry.dispose(); (markers.material as THREE.Material).dispose(); }, [markers]);
   const selMat = useRef<THREE.MeshBasicMaterial>(null);
   useFrame(({ clock }) => { if (selMat.current) selMat.current.opacity = 0.65 + Math.sin(clock.elapsedTime * 4) * 0.25; });
   const ringAt = (id: number): [number, number, number] => [field.cx[id], Math.max(0.02, field.top(id)) + 0.07, field.cz[id]];
   return (
     <group>
-      <mesh geometry={borders} renderOrder={3}><meshBasicMaterial color="#d6ebff" transparent opacity={0.92} depthWrite={false} side={THREE.DoubleSide} /></mesh>
+      <mesh geometry={borders} renderOrder={3}><meshBasicMaterial color="#e2b24a" transparent opacity={0.94} depthWrite={false} side={THREE.DoubleSide} /></mesh>
       {tint && <mesh geometry={tint} renderOrder={3}><meshBasicMaterial vertexColors transparent depthWrite={false} side={THREE.DoubleSide} /></mesh>}
       {sites && <mesh geometry={sites} renderOrder={4}><meshBasicMaterial vertexColors transparent depthWrite={false} side={THREE.DoubleSide} /></mesh>}
       <primitive object={markers} />

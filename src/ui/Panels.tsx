@@ -13,7 +13,7 @@ import { ADVICE } from "../data/advice";
 import { ColonyFleet } from "./ColonyFleet";
 import { YIELD_KEYS, type GameState, type Speed } from "../engine/types";
 import { audioSettings, setMusic, setVolume } from "../state/audio";
-import { Dot, fmt, Modal, signed } from "./common";
+import { Dot, fmt, formatPopulation, Modal, signed } from "./common";
 import { TechWeb } from "./TechWeb";
 
 const KARDASHEV = [["Type 0", "Modern humanity"], ["Type I", "Harness planetary-scale energy"], ["Type II", "Harness stellar-scale energy"], ["Type III", "Harness galactic-scale energy"], ["Type IV", "Manipulate universe-scale energy (speculative)"], ["Type V", "Transcend individual universes (speculative)"]];
@@ -28,7 +28,7 @@ function Empire({ game }: { game: GameState }) {
   };
   return (
     <Modal title="Empire overview">
-      <p>The Terran Commonwealth, {formatYear(calendar(game.turn, game.speed).year)}. A {GOVERNMENTS[game.government].name.toLowerCase()} of {game.globalPopulation.toFixed(2)} billion on Earth and {eco.settlements.length} settlements across {game.worlds.filter(w => w.owner === 0).length} worlds.</p>
+      <p>The Terran Commonwealth, {formatYear(calendar(game.turn, game.speed).year)}. A {GOVERNMENTS[game.government].name.toLowerCase()} of {formatPopulation(game.globalPopulation)} living in {eco.settlements.length} settlements across {game.worlds.filter(w => w.owner === 0).length} worlds.</p>
       <h3>Civilization scale</h3>
       <div className="kscale"><div className="ktrack"><i style={{ left: `${Math.min(100, (k / 5) * 100)}%` }} /></div><ol>{KARDASHEV.map(([a, b], i) => <li key={a} className={Math.floor(k) === i ? "here" : ""}><b>{a}</b><span>{b}</span></li>)}</ol></div>
       <p className="muted">You are Type {k.toFixed(2)}. Energy output and energy megastructures raise it.</p>
@@ -174,8 +174,8 @@ export function Panels({ game }: { game: GameState }) {
   if (panel === "diplomacy") return <Diplomacy game={game} />; if (panel === "military") return <Military game={game} />; if (panel === "exploration") return <Exploration game={game} />; if (panel === "system") return <SystemMenu game={game} />;
   if (panel === "help") return (
     <Modal title="Controls">
-      <dl className="kv keys"><dt>Drag, or W A S D</dt><dd>Move the camera</dd><dt>Mouse wheel or pinch</dt><dd>Zoom</dd><dt>Right or middle drag, Q and E</dt><dd>Rotate and tilt</dd><dt>Click</dt><dd>Select a tile, city, world or star</dd><dt>Double-click</dt><dd>Fly to a tile, land on a world, or enter a star system</dd><dt>Space</dt><dd>End turn</dd><dt>R</dt><dd>Technology web</dd><dt>G</dt><dd>Galaxy map</dd><dt>Escape</dt><dd>Cancel, close, deselect, then go up one scale</dd></dl>
-      <p>The bar under the resources switches between the galaxy, the current star system and a world's surface. Ships are built in cities with a Spaceport and are ordered from the system and galaxy views: tick a ship, press Move, click a destination.</p>
+      <dl className="kv keys"><dt>Drag, or W A S D</dt><dd>Move the camera</dd><dt>Mouse wheel or pinch</dt><dd>Zoom continuously, from the surface out through orbit and the star system to the stars you have discovered</dd><dt>Right or middle drag, Q and E</dt><dd>Rotate and tilt</dd><dt>Click</dt><dd>Select a tile, city, world or star</dd><dt>Double-click</dt><dd>Fly to a tile, land on a world, or enter a star system</dd><dt>Space</dt><dd>End turn</dd><dt>R</dt><dd>Technology web</dd><dt>G</dt><dd>Galaxy map</dd><dt>Escape</dt><dd>Cancel, close, deselect, then go up one scale</dd></dl>
+      <p>The bar under the resources jumps between the galaxy, the current star system and a world's surface. The scroll wheel moves through the same journey without a cut. Unexplored space stays dark. Ships are built in cities with a Spaceport and are ordered from the system and galaxy views: tick a ship, press Move, click a destination.</p>
       <p>The goal box above the minimap always shows the next thing to try.</p>
     </Modal>);
   return null;

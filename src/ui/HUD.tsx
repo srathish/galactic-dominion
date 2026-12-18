@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { ShipsDrawer } from "./ShipsDrawer";
 import { idleColonyShips } from "./ColonyFleet";
 import { useGame, type Layer, type Panel } from "../state/store";
-import { DENSITY, densityLevel, computeEconomy, adjacencyBonus, districtCost, districtAllowed, ecoOf, empireMods, kardashev, shipCost, worldHabit } from "../engine/economy/economy";
+import { DENSITY, builtDensity, densityLevel, computeEconomy, adjacencyBonus, districtCost, districtAllowed, ecoOf, empireMods, kardashev, shipCost, upgradeCost, worldHabit } from "../engine/economy/economy";
 import { calendar, formatYear } from "../engine/calendar/calendar";
 import { techAvailable, techCost } from "../engine/turns/turn";
 import { bestDistrictTile } from "../engine/generation/world";
@@ -16,9 +16,11 @@ import { RESOURCES, TERRAIN } from "../data/terrain";
 import { TECHS, TECH_LIST } from "../data/technologies";
 import { BODY, HULLS } from "../data/space";
 import { SPEED_COST } from "../data/calendar";
+import { minimapPick, minimapTileOrigin } from "../engine/hex";
+import { zoomFrame } from "../rendering/zoom";
 import { ADVICE } from "../data/advice";
 import type { DistrictId, Focus, GameState, Yields } from "../engine/types";
-import { Dot, fmt, Icon, Modal, signed, YieldLine } from "./common";
+import { Dot, fmt, formatPopulation, Icon, Modal, signed, YieldLine } from "./common";
 import { Panels } from "./Panels";
 import { SpacePanel } from "./SpacePanel";
 
@@ -39,7 +41,7 @@ function TopBar({ game }: { game: GameState }) {
         <Stat icon="science" label="Science" value={signed(n.science)} tip={ADVICE.science} />
         <Stat icon="culture" label="Culture" value={fmt(game.stock.culture)} delta={n.culture} />
         <Stat icon="influence" label="Influence" value={fmt(game.stock.influence)} delta={n.influence} tip={ADVICE.influence} />
-        <Stat icon="population" label="Population" value={game.globalPopulation.toFixed(2) + "B"} />
+        <Stat icon="population" label="Population" value={formatPopulation(game.globalPopulation)} tip="Everyone living in your settlements" />
         <Stat icon="stability" label="Stability" value={game.stability.toFixed(0) + "%"} tip={ADVICE.stability} />
       </div>
       <div className="date"><b>{formatYear(cal.year)}</b><span>Turn {game.turn} · {cal.era}</span></div>
@@ -86,7 +88,7 @@ function SurfacePanel({ game }: { game: GameState }) {
         <h2>{s.capital ? "Capital" : "Settlement"} on {body.name}</h2><h3>{s.name}</h3>
         <dl className="kv">
           <dt>Population</dt><dd className={s.population / e.housing > 0.95 ? "neg" : ""}>{s.population.toFixed(1)}M of {e.housing.toFixed(0)}M housing</dd>
-          <dt>Housing style</dt><dd title="Residential districts rebuild denser as your research advances">{DENSITY[densityLevel(game.research.known) - 1].name}{densityLevel(game.research.known) < 5 ? "" : " (densest)"}</dd>
+          <dt>Housing style</dt><dd title="Densify to build upward. New residential districts are a last resort, and a city can have six at most.">{DENSITY[builtDensity(s.density ?? 1, game.research.known) - 1].name}{builtDensity(s.density ?? 1, game.research.known) < densityLevel(game.research.known) ? ` (research allows ${DENSITY[densityLevel(game.research.known) - 1].name.toLowerCase()})` : " (densest)"}</dd>
           <dt>Food</dt><dd className={e.foodNet < 0 ? "neg" : ""}>{signed(e.foodNet)}{e.foodNet < 0 && w.id !== 0 ? (e.fed > 0 ? " (supplied from Earth)" : " (supply is short)") : ""}</dd>
           <dt>Energy</dt><dd className={e.energyNet < 0 ? "neg" : ""}>{signed(e.energyNet)}</dd><dt>Production</dt><dd>{signed(e.production)}</dd><dt>Science</dt><dd>{signed(e.yields.science)}</dd>
           <dt>Territory</dt><dd>{e.tiles} tiles, grows in {Math.max(1, Math.ceil((14 + e.tiles * 1.5 - s.border) / (1 + e.yields.culture * 0.6)))} turns</dd>
@@ -104,7 +106,8 @@ function SurfacePanel({ game }: { game: GameState }) {
           <select id="gov-mode" value={s.governor.mode} onChange={ev => dispatch({ type: "setGovernor", world: w.id, settlement: s.id, mode: ev.target.value as "manual", focus: s.governor.focus })} aria-label="Governor mode"><option value="manual">Manual</option><option value="assisted">Assisted: suggests</option><option value="auto">Autonomous: builds</option></select>
           <select id="gov-focus" value={s.governor.focus} disabled={s.governor.mode === "manual"} onChange={ev => dispatch({ type: "setGovernor", world: w.id, settlement: s.id, mode: s.governor.mode, focus: ev.target.value as Focus })} aria-label="Governor focus">{FOCI.map(f => <option key={f} value={f}>{f[0].toUpperCase() + f.slice(1)}</option>)}</select>
         </div>
-        {hint && <p className="advice">Governor suggests a {DISTRICTS[hint.district].name.toLowerCase()}. <button className="btn tiny" onClick={() => queue(hint.district, hint.tile)}>Build it</button></p>}
+        {hint?.kind === "upgrade" && <p className="advice">Governor suggests densifying this city. <button className="btn tiny" onClick={() => dispatch({ type: "upgradeDensity", world: w.id, settlement: s.id })}>Densify</button></p>}
+        {hint?.kind === "district" && <p className="advice">Governor suggests a {DISTRICTS[hint.district].name.toLowerCase()}. <button className="btn tiny" onClick={() => queue(hint.district, hint.tile)}>Build it</button></p>}
         </>)}
         {tab === "districts" && (<>
         <h4>Build a district</h4>
@@ -112,10 +115,11 @@ function SurfacePanel({ game }: { game: GameState }) {
           <div className="placing"><p><b>{DISTRICTS[placing].name}:</b> click a highlighted tile. Brighter tiles earn more.</p>{preview && <p className="pos">{preview.reasons.length ? preview.reasons.join("; ") : "No adjacency bonus here"}</p>}
             <div className="row"><button className="btn gold" onClick={() => { const tile = bestDistrictTile(w, s.id, placing, game.research.known); if (tile < 0) say("No free tile is suitable. The city's borders must grow first."); else if (queue(placing, tile)) setPlacing(null); }}>Place on best tile</button><button className="btn" onClick={() => setPlacing(null)}>Cancel</button></div></div>
         ) : (
-          <div className="build">{DISTRICT_ORDER.map(id => { const d = DISTRICTS[id], cost = districtCost(id, mods, SPEED_COST[game.speed]), locked = d.requires && !game.research.known.includes(d.requires), poor = game.stock.minerals < cost.minerals, full = s.queue.length >= MAX_QUEUE, wrong = id === "terraformer" && (w.kind === "terran" || w.kind === "ring");
+          <div className="build">{DISTRICT_ORDER.map(id => { const d = DISTRICTS[id], cost = districtCost(id, mods, SPEED_COST[game.speed]), locked = d.requires && !game.research.known.includes(d.requires), poor = game.stock.minerals < cost.minerals, full = s.queue.length >= MAX_QUEUE, have = w.tiles.filter(t => t.owner === s.id && t.district === id).length + s.queue.filter(q => q.district === id).length, capped = d.perSettlement !== undefined && have >= d.perSettlement, wrong = id === "terraformer" && (w.kind === "terran" || w.kind === "ring");
             if (wrong) return null;
-            const why = locked ? `Research ${TECHS[d.requires!].name}` : poor ? `Needs ${cost.minerals} minerals` : full ? "Queue is full" : `${Math.max(1, Math.ceil(cost.production / Math.max(0.1, e.production)))} turns · ${cost.minerals} minerals`;
-            return <button key={id} className="btn build-btn" disabled={!!locked || full} onClick={() => (poor ? say(`${d.name} needs ${cost.minerals} minerals. ${ADVICE.minerals}`) : setPlacing(id))} title={d.blurb + (locked ? ` Research ${TECHS[d.requires!].name} to unlock it.` : "")}><i className="swatch" style={{ background: d.color }} /><span><b>{d.name.replace(" district", "")}</b><small className={poor && !locked ? "neg" : ""}>{why}</small></span></button>; })}</div>
+            const why = locked ? `Research ${TECHS[d.requires!].name}` : capped ? `${have} of ${d.perSettlement} already` : poor ? `Needs ${cost.minerals} minerals` : full ? "Queue is full" : `${Math.max(1, Math.ceil(cost.production / Math.max(0.1, e.production)))} turns · ${cost.minerals} minerals`;
+            return <button key={id} className="btn build-btn" disabled={!!locked || full || capped} onClick={() => (poor ? say(`${d.name} needs ${cost.minerals} minerals. ${ADVICE.minerals}`) : setPlacing(id))} title={d.blurb + (locked ? ` Research ${TECHS[d.requires!].name} to unlock it.` : "")}><i className="swatch" style={{ background: d.color }} /><span><b>{d.name.replace(" district", "")}</b><small className={poor && !locked ? "neg" : ""}>{why}</small></span></button>; })}
+            {builtDensity(s.density ?? 1, game.research.known) < densityLevel(game.research.known) && <button className="btn build-btn" disabled={s.queue.length >= MAX_QUEUE || s.queue.some(q => q.kind === "upgrade")} onClick={() => dispatch({ type: "upgradeDensity", world: w.id, settlement: s.id })} title="Raise every block in this city by one tier instead of claiming more land."><i className="swatch" style={{ background: "#d9c7a3" }} /><span><b>Densify housing</b><small>{upgradeCost(s.density ?? 1, mods, SPEED_COST[game.speed]).minerals} minerals · builds upward</small></span></button>}</div>
         )}
         </>)}
         {tab === "districts" && !placing && (() => { const why = settlerBlocked(game, w, s), poor = game.stock.minerals < SETTLER.minerals;
@@ -148,9 +152,9 @@ function Minimap({ game }: { game: GameState }) {
   useEffect(() => {
     const cv = ref.current; if (!cv) return; const ctx = cv.getContext("2d")!; ctx.fillStyle = "#070c18"; ctx.fillRect(0, 0, cv.width, cv.height);
     if (scale === "surface") {
-      for (const t of w.tiles) { const x = t.col * S + (t.row & 1 ? S / 2 : 0), y = t.row * S * 0.87; ctx.fillStyle = MINI[t.terrain]; ctx.fillRect(x, y, S + 0.5, S * 0.87 + 0.5); if (t.owner !== null && t.owner >= 0) { ctx.fillStyle = "rgba(240,200,96,.38)"; ctx.fillRect(x, y, S + 0.5, S * 0.87 + 0.5); } }
-      for (const s of w.settlements) { const t = w.tiles[s.tile]; ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(t.col * S + S / 2, t.row * S * 0.87 + S / 2, 3, 0, 7); ctx.fill(); }
-      if (sel !== null && w.tiles[sel]) { const t = w.tiles[sel]; ctx.strokeStyle = "#ffd978"; ctx.lineWidth = 1.5; ctx.strokeRect(t.col * S - 2, t.row * S * 0.87 - 2, S + 4, S + 4); }
+      for (const t of w.tiles) { const [x, y] = minimapTileOrigin(t.col, t.row, S); ctx.fillStyle = MINI[t.terrain]; ctx.fillRect(x, y, S + 0.5, S * 0.87 + 0.5); if (t.owner !== null && t.owner >= 0) { ctx.fillStyle = "rgba(240,200,96,.38)"; ctx.fillRect(x, y, S + 0.5, S * 0.87 + 0.5); } }
+      for (const s of w.settlements) { const t = w.tiles[s.tile], [x, y] = minimapTileOrigin(t.col, t.row, S); ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(x + S / 2, y + S * 0.435, 3, 0, 7); ctx.fill(); }
+      if (sel !== null && w.tiles[sel]) { const t = w.tiles[sel], [x, y] = minimapTileOrigin(t.col, t.row, S); ctx.strokeStyle = "#ffd978"; ctx.lineWidth = 1.5; ctx.strokeRect(x - 1, y - 1, S + 2, S * 0.87 + 2); }
     } else {
       const X = (x: number) => 102 + x * 0.95, Y = (y: number) => 64 + y * 0.6;
       for (const s of game.systems) { if (!s.seen) continue; ctx.fillStyle = s.owner !== null ? game.civs[s.owner]?.color ?? "#fff" : s.explored ? "#cfe0ff" : "#56688a"; ctx.fillRect(X(s.x) - 1.5, Y(s.y) - 1.5, 3, 3); }
@@ -159,8 +163,13 @@ function Minimap({ game }: { game: GameState }) {
   }, [game, sel, scale, worldId, selSys, system]); // eslint-disable-line react-hooks/exhaustive-deps
   const jump = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect(), px = ((e.clientX - r.left) / r.width) * 204, py = ((e.clientY - r.top) / r.height) * 128, st = useGame.getState();
-    if (scale === "surface") { const row = Math.max(0, Math.min(w.rows - 1, Math.floor(py / (S * 0.87)))), col = Math.max(0, Math.min(w.cols - 1, Math.floor(px / S))); st.focusTile(row * w.cols + col); }
-    else if (scale === "galaxy") st.focusPoint((px - 102) / 0.95, (py - 64) / 0.6);
+    if (scale === "surface") st.focusTile(minimapPick(px, py, S, w.cols, w.rows));
+    else {
+      const x = (px - 102) / 0.95, y = (py - 64) / 0.6;
+      const nearest = game.systems.filter(s => s.seen).sort((a, b) => (a.x - x) ** 2 + (a.y - y) ** 2 - ((b.x - x) ** 2 + (b.y - y) ** 2))[0];
+      if (scale === "system" && nearest && Math.hypot(nearest.x - x, nearest.y - y) < 8) { if (nearest.explored) st.goTo("system", nearest.id); else st.say("Send a ship there first to chart that system."); }
+      else st.focusPoint(zoomFrame.x + zoomFrame.galaxyScale * (x - zoomFrame.systemX), zoomFrame.z + zoomFrame.galaxyScale * (y - zoomFrame.systemZ));
+    }
   };
   return <canvas ref={ref} className="minimap" width={204} height={128} onClick={jump} aria-label={scale === "surface" ? "Minimap of this world. Click to move the camera." : "Minimap of the galaxy."} />;
 }

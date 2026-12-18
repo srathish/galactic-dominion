@@ -39,16 +39,21 @@ export function Terrain({ field, game, devKey, onPick, onFocus, onHover }: { fie
     built.owners.forEach((own, v) => {
       let r = 0, g = 0, b = 0, top = -9; for (const j of own) { r += tc[j].r; g += tc[j].g; b += tc[j].b; top = Math.max(top, field.cy[j]); }
       const y = p.getY(v), x = p.getX(v), z = p.getZ(v), land = y > 0.02;
-      const shade = Math.max(0.78, Math.min(1.12, 1 + (y - top) * 0.3)) * (land ? 0.9 + hash2(Math.round(x * 9), Math.round(z * 9), field.seed + 3) * 0.2 : 1) * (land ? 0.95 + hash2(Math.round(x * 2.2), Math.round(z * 2.2), field.seed + 4) * 0.1 : 1);
-      c.setRGB((r / own.length) * shade, (g / own.length) * shade, (b / own.length) * shade); col.setXYZ(v, c.r, c.g, c.b);
+      const slope = land ? Math.max(0, top - y) : 0;
+      const shade = Math.max(0.72, Math.min(1.14, 1 + (y - top) * 0.38)) * (land ? 1 - Math.min(0.28, slope * 0.5) : 1) * (land ? 0.88 + hash2(Math.round(x * 9), Math.round(z * 9), field.seed + 3) * 0.24 : 1) * (land ? 0.93 + hash2(Math.round(x * 3.4), Math.round(z * 3.4), field.seed + 4) * 0.14 : 1) * (land ? 0.96 + hash2(Math.round(x * 14), Math.round(z * 14), field.seed + 8) * 0.08 : 1);
+      c.setRGB((r / own.length) * shade, (g / own.length) * shade, (b / own.length) * shade);
+      if (land && y < 0.45) c.lerp(new THREE.Color("#a9bdd0"), (0.45 - Math.max(0, y)) * 0.22);
+      col.setXYZ(v, c.r, c.g, c.b);
     });
     col.needsUpdate = true;
   }, [geo, devKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { built.geo.dispose(); }, [built]);
   const grid = useMemo(() => {
     const pts: number[] = [], seen = new Set<string>();
     for (let id = 0; id < n; id++) { if (game.tiles[id].terrain === "deepOcean") continue; for (let k = 0; k < 6; k++) { const a = field.cornerIndex[id * 6 + k], b = field.cornerIndex[id * 6 + ((k + 1) % 6)], key = a < b ? a + ":" + b : b + ":" + a; if (seen.has(key)) continue; seen.add(key); pts.push(field.cornerX[a], Math.max(0.01, field.cornerY[a]) + 0.05, field.cornerZ[a], field.cornerX[b], Math.max(0.01, field.cornerY[b]) + 0.05, field.cornerZ[b]); } }
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3)); return g;
   }, [field]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { grid.dispose(); }, [grid]);
   const tileOf = (e: ThreeEvent<MouseEvent | PointerEvent>) => worldToTile(e.point.x, e.point.z, field.cols, field.rows);
   return (
     <group>
@@ -85,7 +90,7 @@ void main(){
   vec3 col = mix(base, vec3(0.55, 0.74, 0.92), fres * 0.5);
   col += vec3(1.0, 0.95, 0.85) * pow(max(dot(reflect(-normalize(uSun), n), v), 0.0), 140.0) * 1.2;
   // surf where the water meets the land
-  float shore = (1.0 - smoothstep(0.0, 0.06, depth)) * inside;
+  float shore = (1.0 - smoothstep(0.0, 0.11, depth)) * inside;
   float foam = shore * smoothstep(0.35, 0.8, noise(p * 3.0 + vec2(uTime * 0.3, 0.0)) + 0.35 * sin(depth * 160.0 - uTime * 1.6));
   col = mix(col, vec3(0.95, 0.98, 1.0), clamp(foam, 0.0, 0.7));
   float dist = length(cameraPosition - vWorld);
@@ -94,9 +99,10 @@ void main(){
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
-export function Water({ field, game }: { field: Field; game: GameState }) {
+export function Water({ field, game, fog }: { field: Field; game: GameState; fog: string }) {
   const depth = useMemo(() => { const data = new Uint8Array(field.cols * field.rows); for (const t of game.tiles) data[t.id] = Math.round(Math.max(0, Math.min(1, (t.elevation + 1) / 2)) * 255); const tex = new THREE.DataTexture(data, field.cols, field.rows, THREE.RedFormat, THREE.UnsignedByteType); tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true; return tex; }, [field]); // eslint-disable-line react-hooks/exhaustive-deps
-  const mat = useMemo(() => new THREE.ShaderMaterial({ vertexShader: WATER_VERT, fragmentShader: WATER_FRAG, transparent: true, depthWrite: false, uniforms: { uTime: { value: 0 }, uSun: { value: new THREE.Vector3(0.5, 0.75, 0.33) }, uFog: { value: new THREE.Color("#a9c6e2") }, uDepth: { value: depth }, uHalf: { value: new THREE.Vector2(field.halfW, field.halfH) } } }), [depth, field]);
+  const mat = useMemo(() => new THREE.ShaderMaterial({ vertexShader: WATER_VERT, fragmentShader: WATER_FRAG, transparent: true, depthWrite: false, uniforms: { uTime: { value: 0 }, uSun: { value: new THREE.Vector3(0.5, 0.75, 0.33) }, uFog: { value: new THREE.Color(fog) }, uDepth: { value: depth }, uHalf: { value: new THREE.Vector2(field.halfW, field.halfH) } } }), [depth, field]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { mat.uniforms.uFog.value.set(fog); }, [fog, mat]);
   useFrame((_, dt) => { mat.uniforms.uTime.value += dt; });
   useEffect(() => () => { mat.dispose(); depth.dispose(); }, [mat, depth]);
   return <mesh rotation-x={-Math.PI / 2} position-y={0} material={mat} renderOrder={2}><planeGeometry args={[field.halfW * 2 + 260, field.halfH * 2 + 260]} /></mesh>;
@@ -116,7 +122,8 @@ void main(){
 }`;
 export function Rivers({ field, game }: { field: Field; game: GameState }) {
   const mat = useMemo(() => new THREE.ShaderMaterial({ vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`, fragmentShader: RIVER_FRAG, transparent: true, depthWrite: false, uniforms: { uTime: { value: 0 } }, polygonOffset: true, polygonOffsetFactor: -4 }), []);
-  const geos = useMemo(() => game.rivers.map(r => ribbon(groundPath(field, r, 0.03, 10), t => 0.1 + t * 0.2)), [field]); // eslint-disable-line react-hooks/exhaustive-deps
+  const geos = useMemo(() => game.rivers.map(r => ribbon(groundPath(field, r, 0.03, 10), t => 0.08 + Math.pow(t, 0.45) * 0.78)), [field]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { geos.forEach(g => g.dispose()); }, [geos]);
   useFrame((_, dt) => { mat.uniforms.uTime.value += dt; });
   return <group>{geos.map((g, i) => <mesh key={i} geometry={g} material={mat} renderOrder={1} />)}</group>;
 }
@@ -125,10 +132,11 @@ export function Rivers({ field, game }: { field: Field; game: GameState }) {
 export function Roads({ field, game }: { field: Field; game: GameState }) {
   const paths = useMemo(() => game.roads.map(r => groundPath(field, r, 0.035, 10)), [field]); // eslint-disable-line react-hooks/exhaustive-deps
   const geos = useMemo(() => paths.map(p => [ribbon(p, () => 0.2), ribbon(p.map(v => v.clone().setY(v.y + 0.006)), () => 0.022)] as const), [paths]);
+  useEffect(() => () => { geos.forEach(([a, b]) => { a.dispose(); b.dispose(); }); }, [geos]);
   const cars = useMemo(() => {
     const items: Inst[] = [], meta: { path: number; off: number; dir: number }[] = [];
     paths.forEach((p, i) => { const count = Math.max(4, Math.floor(p.length / 14)); for (let k = 0; k < count; k++) { items.push({ p: [0, -5, 0], s: [0.05, 0.03, 0.09], c: k % 2 ? "#fff3cf" : "#ffb3a8" }); meta.push({ path: i, off: hash2(i, k, 77), dir: k % 2 ? 1 : -1 }); } });
-    const mesh = instanced(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: "#ffffff", emissive: "#ffe9b0", emissiveIntensity: 0.9 }), items, false);
+    const mesh = instanced(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: "#ffffff", emissive: "#ffe9b0", emissiveIntensity: 0.35 }), items, false, false);
     return { mesh, meta };
   }, [paths]);
   const m = useMemo(() => new THREE.Matrix4(), []), q = useMemo(() => new THREE.Quaternion(), []), up = useMemo(() => new THREE.Vector3(0, 1, 0), []), s = useMemo(() => new THREE.Vector3(0.05, 0.03, 0.09), []), pos = useMemo(() => new THREE.Vector3(), []);

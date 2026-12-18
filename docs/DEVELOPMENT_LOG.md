@@ -163,3 +163,9 @@ The campaign now sits in the 350 to 500 turn range the brief asks for. Interstel
 - Fixes: camera landed at galaxy coordinates when entering a planet after focusing on the galaxy map; pop-up messages moved to the bottom so they no longer cover screen titles; top bar stays on two rows at 1280 px.
 - Known and not fixed: the diplomatic victory arrives at the first Council vote (about turn 200-250) in most automated campaigns, which is too easy. The autopilot rarely expands beyond two systems. All research finishes around turn 270-300 under autopilot.
 - Era styling: from the third housing tier on, commercial, industrial, agricultural, research, energy, cultural and spaceport districts switch to clean glass-and-white models; at the fifth tier they take far-future forms (needle towers, fusion spheres, bio-domes, a space elevator in place of the rocket pad). Arcologies come in three shapes with varied heights and colours. `scripts/era-check.mjs` captures the capital in each scenario.
+
+## Session 6
+
+- Cities grow upward. The centre and organic urban tiles provide housing that scales with density. A paid densify project raises a city one tier, up to a technology ceiling (houses ×1, apartments ×1.75, towers ×3.1, megatowers ×5.6, arcologies ×10). A city may have at most six residential districts. Governors densify before they expand, and research campuses diminish to a cap of four so they are not stamped across the map.
+- The Galactic Council elects a leader every 25 turns. The comment already said 25; the code had drifted to 40. `COUNCIL_INTERVAL` is the single interval, and the first vote is still 12 turns after the Council forms.
+- Population on the top bar is the sum of people in your settlements. Rushing finishes the current build immediately. Annexing or integrating a rival transfers `world.owner` as well as the star system. Defense bases fight for whoever owns the system, and a battle's winner is whoever still has ships or bases.

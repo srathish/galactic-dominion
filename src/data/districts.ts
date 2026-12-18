@@ -9,8 +9,8 @@ export interface DistrictDef {
   color: string;
 }
 export const DISTRICTS: Record<DistrictId, DistrictDef> = {
-  residential: { id: "residential", name: "Residential district", blurb: "Housing for 6 million more people, and more as research turns houses into apartment blocks, towers and arcologies.", cost: 60, minerals: 20, upkeepEnergy: 1, upkeepCredits: 0, yields: { credits: 2 }, housing: 6,
-    adjacency: [{ per: "credits", amount: 1, district: ["commercial", "cultural"], label: "next to commercial or cultural districts" }], buildable: true, color: "#d9c7a3" },
+  residential: { id: "residential", name: "Residential district", blurb: "Housing for 6 million, multiplied by how dense this city has become. A city holds at most six of these; after that it densifies in place instead of spreading.", cost: 60, minerals: 20, upkeepEnergy: 1, upkeepCredits: 0, yields: { credits: 2 }, housing: 6,
+    adjacency: [{ per: "credits", amount: 1, district: ["commercial", "cultural"], label: "next to commercial or cultural districts" }], perSettlement: 6, buildable: true, color: "#d9c7a3" },
   commercial: { id: "commercial", name: "Commercial district", blurb: "Offices, markets and finance.", cost: 80, minerals: 30, upkeepEnergy: 2, upkeepCredits: 0, yields: { credits: 6 },
     adjacency: [{ per: "credits", amount: 1, district: ["residential"], label: "next to residential districts" }, { per: "credits", amount: 1, terrain: ["coast", "ocean"], label: "next to the sea" }, { per: "credits", amount: 1, road: true, label: "next to roads" }], buildable: true, color: "#7fb4e8" },
   industrial: { id: "industrial", name: "Industrial district", blurb: "Factories that speed up all construction.", cost: 90, minerals: 40, upkeepEnergy: 3, upkeepCredits: 0, yields: { production: 5 },

@@ -6,6 +6,24 @@ import type { Civ, GameState } from "../types";
 export const civPower = (g: GameState, c: Civ) => fleetPower(g, c.id) + c.economy * 0.3;
 export const playerPower = (g: GameState) => fleetPower(g, 0) + 40;
 export const civSystems = (g: GameState, id: number) => g.systems.filter(s => s.owner === id);
+/** Hand a civilization's systems, bodies and planet surfaces to another owner. Conquest already did this; annexing and integration did not, so rival-held worlds stayed unviewable and produced nothing. */
+export function takeCivWorlds(g: GameState, from: number, to = 0) {
+  for (const s of g.systems) if (s.owner === from) {
+    s.owner = to;
+    if (to === 0) { s.seen = true; s.explored = true; }
+    for (const id of s.bodies) {
+      const b = g.bodies[id];
+      if (to === 0) b.surveyed = true;
+      if (b.owner === from) b.owner = to;
+      if (b.world !== null && g.worlds[b.world].owner === from) g.worlds[b.world].owner = to;
+    }
+  }
+  for (const w of g.worlds) if (w.owner === from) {
+    w.owner = to;
+    const b = g.bodies[w.body];
+    if (b && (b.owner === from || b.owner === null)) b.owner = to;
+  }
+}
 /** Trust as the other side feels it, including what they think of your government. */
 export const effectiveTrust = (g: GameState, c: Civ) => c.trust + (GOVERNMENTS[g.government]?.trust ?? 0);
 export const DIPLO_ACTIONS: Record<string, { label: string; note: string }> = {
@@ -54,7 +72,7 @@ export function diplomacyAction(g: GameState, civId: number, action: string): st
     g.stock.credits -= price; c.status = "peace"; c.trust = Math.max(c.trust, -15); c.economy += price / 20; note(g, `You paid ${price} credits and ${c.name} ended the war.`, "good"); return null; }
   if (action === "integrate") { if (c.status !== "alliance" && c.status !== "vassal") return "Only an ally or a vassal will consider joining you. Sign a defensive alliance first."; const trust2 = effectiveTrust(g, c);
     if (trust2 < 75) { note(g, `${c.name} is not ready to join you: trust is ${Math.round(trust2)} and it needs to be 75. Trade, open borders and gifts raise it.`); return null; }
-    for (const s of civSystems(g, c.id)) { s.owner = 0; s.seen = true; s.explored = true; for (const b of s.bodies) { g.bodies[b].surveyed = true; if (g.bodies[b].owner === c.id) g.bodies[b].owner = 0; } }
+    takeCivWorlds(g, c.id, 0);
     for (const sh of g.ships) if (sh.civ === c.id) sh.civ = 0;   // their fleet joins yours
     for (const sh of g.ships) if (sh.design.startsWith("ai:") && sh.civ === 0) { const hull = sh.design.slice(3); if (!g.designs.some(d => d.id === "joined:" + hull)) g.designs.push({ id: "joined:" + hull, name: `${c.name.split(" ").slice(-1)[0]} ${hull}`, hull, weapon: hull === "corvette" ? "kinetic" : "laser", defense: "armor", engine: 1 }); sh.design = "joined:" + hull; }
     c.alive = false; c.status = "vassal"; g.stock.influence += 150; g.stats.integrations = (g.stats.integrations ?? 0) + 1; note(g, `${c.name} has joined the Commonwealth. Their star systems and ships are now yours.`, "good"); return null; }
@@ -102,9 +120,12 @@ export function civTurn(g: GameState) {
     for (const s of idle) if (s.sys !== c.home && g.systems[s.sys].owner !== c.id && !hostile(g, c.id, g.systems[s.sys].owner ?? -1)) orderMove(g, s, c.home, null);
   }
 }
-/** The Galactic Council elects a leader every 25 turns. Winning with 60% of the vote is a Diplomatic victory. */
+/** Turns between Galactic Council elections. The rules text says 25; an earlier build waited 40, and the two are now the same on purpose.
+ *  The first vote is scheduled 12 turns after the Council forms (see contact in space.ts). Later votes use this interval. */
+export const COUNCIL_INTERVAL = 25;
+/** The Galactic Council elects a leader every COUNCIL_INTERVAL turns. Winning with 60% of the vote is a Diplomatic victory. */
 export function councilTurn(g: GameState) {
-  if (!g.council.formed || g.turn < g.council.nextVote) return; g.council.nextVote = g.turn + 40;
+  if (!g.council.formed || g.turn < g.council.nextVote) return; g.council.nextVote = g.turn + COUNCIL_INTERVAL;
   const voters = g.civs.filter(c => !c.human && c.alive && c.contact && !c.dormant && c.key !== "voidborn"); if (!voters.length) return;
   const weight = (id: number) => Math.max(1, civSystems(g, id).length), mine = weight(0) * (1 + (knows(g, "galacticLaw") ? 0.5 : 0) + (knows(g, "galacticUnification") ? 1 : 0));
   const rival = voters.slice().sort((a, b) => civPower(g, b) - civPower(g, a))[0]; let yes = mine, total = mine;

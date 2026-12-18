@@ -4,7 +4,8 @@ import { newGame, type GameOptions } from "../engine/simulation";
 import { fromSave, toSave } from "../engine/persistence/save";
 import type { Command, DistrictId, GameState } from "../engine/types";
 import { idbGet, idbSet } from "./db";
-import { updateSensors } from "../engine/space/space";
+import { explorationReach, updateSensors } from "../engine/space/space";
+import { ALTITUDE_JUMP, scaleForAltitude, zoomCeiling } from "../rendering/zoom";
 import { makeScenario } from "../engine/simulation/scenario";
 import { sfx } from "./audio";
 
@@ -14,12 +15,13 @@ export type Scale = "surface" | "system" | "galaxy";
 export interface Focus { kind: "tile" | "point"; tile: number; x: number; z: number; zoom: boolean; n: number; }
 interface Store {
   game: GameState;
-  scale: Scale; world: number; system: number; fade: number;
+  scale: Scale; world: number; system: number; fade: number; altitude: number; altitudeGoal: number | null;
   selectedTile: number | null; hoverTile: number | null; selectedBody: number | null; selectedSystem: number | null; selectedShips: number[]; moveMode: boolean;
   panel: Panel; placing: DistrictId | null; layer: Layer; focus: Focus | null; cityTab: "districts" | "ships" | "governor";
   toast: { text: string; n: number } | null; lowQuality: boolean; largeText: boolean; savedAt: string | null; seenVictories: number; launchFx: number;
   dispatch(c: Command): boolean;
   goTo(scale: Scale, id?: number): void;
+  setAltitude(n: number, keepGoal?: boolean): void;
   select(tile: number | null): void; setHover(tile: number | null): void; selectBody(id: number | null): void; selectSystem(id: number | null): void; selectShips(ids: number[]): void; setMoveMode(v: boolean): void;
   setPanel(p: Panel): void; setPlacing(d: DistrictId | null): void; setLayer(l: Layer): void;
   focusTile(tile: number, zoom?: boolean): void; focusPoint(x: number, z: number, zoom?: boolean): void; say(text: string): void;
@@ -28,7 +30,7 @@ interface Store {
 }
 let counter = 0;
 export const useGame = create<Store>((set, get) => ({
-  game: newGame(2026), scale: "surface", world: 0, system: 0, fade: 0,
+  game: newGame(2026), scale: "surface", world: 0, system: 0, fade: 0, altitude: ALTITUDE_JUMP.surface, altitudeGoal: null,
   selectedTile: null, hoverTile: null, selectedBody: null, selectedSystem: null, selectedShips: [], moveMode: false,
   panel: null, placing: null, layer: "none", focus: null, cityTab: "districts", toast: null, lowQuality: false, largeText: false, savedAt: null, seenVictories: 0, launchFx: 0,
   dispatch(c) {
@@ -46,25 +48,32 @@ export const useGame = create<Store>((set, get) => ({
     const st = get(), g = st.game; let world = st.world, system = st.system;
     if (scale === "surface") { world = id ?? world; if (!g.worlds[world] || g.worlds[world].owner !== 0) { st.say("You have no settlement there to visit."); return; } system = g.bodies[g.worlds[world].body].system; }
     else if (scale === "system") { system = id ?? system; if (!g.systems[system].explored) { st.say("Send a ship there first to chart that system."); return; } }
-    sfx("whoosh"); set({ scale, world, system, fade: ++counter, selectedTile: null, hoverTile: null, placing: null, moveMode: false, selectedBody: scale === "system" ? st.selectedBody : null, selectedSystem: scale === "galaxy" ? system : st.selectedSystem });
+    const cap = zoomCeiling(explorationReach(g));
+    const altitudeGoal = scale === "galaxy" ? Math.min(ALTITUDE_JUMP.galaxy, cap) : ALTITUDE_JUMP[scale];
+    sfx("whoosh"); set({ scale, world, system, altitudeGoal, fade: ++counter, selectedTile: null, hoverTile: null, placing: null, moveMode: false, selectedBody: scale === "system" ? st.selectedBody : null, selectedSystem: scale === "galaxy" ? system : st.selectedSystem });
     if (scale === "surface") { const cap = g.worlds[world].settlements[0]; if (cap) get().focusTile(cap.tile, false); }
   },
   select: tile => set({ selectedTile: tile }),
   setHover: tile => { if (get().hoverTile !== tile) set({ hoverTile: tile }); },
   selectBody: id => set({ selectedBody: id }), selectSystem: id => set({ selectedSystem: id }), selectShips: ids => set({ selectedShips: ids, moveMode: false }), setMoveMode: v => set({ moveMode: v }),
   setPanel: p => { sfx("click"); set({ panel: get().panel === p ? null : p }); },
+  setAltitude(n, keepGoal = false) {
+    const cap = zoomCeiling(explorationReach(get().game));
+    const altitude = Math.max(0, Math.min(cap, n));
+    set({ altitude, scale: scaleForAltitude(altitude), altitudeGoal: keepGoal ? get().altitudeGoal : null });
+  },
   setPlacing: d => set({ placing: d }), setLayer: l => set({ layer: l }),
   focusTile: (tile, zoom = false) => set({ focus: { kind: "tile", tile, x: 0, z: 0, zoom, n: ++counter } }),
   focusPoint: (x, z, zoom = false) => set({ focus: { kind: "point", tile: 0, x, z, zoom, n: ++counter } }),
   say: text => set({ toast: { text, n: ++counter } }),
   setLowQuality: v => set({ lowQuality: v }), setLargeText: v => set({ largeText: v }), ackVictories: () => set({ seenVictories: get().game.victories.length }),
-  startNew(seed, opts) { set({ game: newGame(seed, opts), scale: "surface", world: 0, system: 0, fade: ++counter, selectedTile: null, selectedBody: null, selectedSystem: null, selectedShips: [], placing: null, panel: null, seenVictories: 0 }); },
-  startScenario(kind) { const g = makeScenario(kind); set({ game: g, scale: "galaxy", world: 0, system: 0, fade: ++counter, selectedTile: null, selectedBody: null, selectedSystem: 0, selectedShips: [], placing: null, panel: null, seenVictories: g.victories.length }); get().say("Scenario loaded. You are looking at the galaxy map."); },
+  startNew(seed, opts) { set({ game: newGame(seed, opts), scale: "surface", world: 0, system: 0, altitude: ALTITUDE_JUMP.surface, altitudeGoal: null, fade: ++counter, selectedTile: null, selectedBody: null, selectedSystem: null, selectedShips: [], placing: null, panel: null, seenVictories: 0 }); },
+  startScenario(kind) { const g = makeScenario(kind); const cap = zoomCeiling(explorationReach(g)); set({ game: g, scale: "galaxy", world: 0, system: 0, altitude: Math.min(ALTITUDE_JUMP.galaxy, cap), altitudeGoal: null, fade: ++counter, selectedTile: null, selectedBody: null, selectedSystem: 0, selectedShips: [], placing: null, panel: null, seenVictories: g.victories.length }); get().say("Scenario loaded. You are looking at the galaxy map."); },
   async save(slot = "manual") { const now = new Date().toISOString(), ok = await idbSet(slot, toSave(get().game, now)); if (slot === "manual") get().say(ok ? "Game saved." : "Could not save in this browser."); if (ok) set({ savedAt: now }); },
   async load(slot = "manual") {
     const raw = (await idbGet(slot)) ?? (slot === "manual" ? await idbGet("autosave") : null), g = fromSave(raw);
     if (!g) { get().say("No saved game found, or it comes from an older version."); return false; }
     updateSensors(g);
-    set({ game: g, scale: "surface", world: 0, system: 0, fade: ++counter, selectedTile: null, selectedBody: null, selectedSystem: null, selectedShips: [], placing: null, seenVictories: g.victories.length }); get().say(`Loaded turn ${g.turn}.`); return true;
+    set({ game: g, scale: "surface", world: 0, system: 0, altitude: ALTITUDE_JUMP.surface, altitudeGoal: null, fade: ++counter, selectedTile: null, selectedBody: null, selectedSystem: null, selectedShips: [], placing: null, seenVictories: g.victories.length }); get().say(`Loaded turn ${g.turn}.`); return true;
   }
 }));

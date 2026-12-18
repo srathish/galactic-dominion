@@ -60,7 +60,7 @@ export function groundColor(t: Tile, y: number, seed: number, coastal: boolean):
   if (t.terrain === "mountains") c.lerp(ROCK, 0.4);
   if ((t.terrain === "mountains" || t.terrain === "hills") && t.moisture >= 0 && (t.elevation > 0.9 || t.temperature < 0.2)) c.lerp(SNOW, t.terrain === "mountains" ? 0.75 : 0.35);
   if (t.terrain === "lava" && t.elevation < 0.2) c.lerp(C("#d9552a"), 0.5);
-  if (coastal && t.elevation < 0.14 && t.terrain !== "ice") c.lerp(SAND, 0.55);
+  if (coastal && t.elevation < 0.22 && t.terrain !== "ice") c.lerp(SAND, t.elevation < 0.08 ? 0.78 : 0.42);
   if (t.urban || t.district) c.lerp(URBAN, t.urban ? 0.55 : 0.25);
   const v = (hash2(t.id, 5, seed) - 0.5) * 0.12; c.offsetHSL(v * 0.08, 0, v);
   return c;
@@ -85,9 +85,23 @@ export function groundPath(field: Field, tilesOnPath: number[], lift: number, pe
 export interface Inst { p: [number, number, number]; s: [number, number, number]; ry?: number; rx?: number; c: THREE.ColorRepresentation; }
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color();
 /** One draw call for many copies of a shape, each with its own place, size and colour. */
-export function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, items: Inst[], shadows = true): THREE.InstancedMesh {
+export function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, items: Inst[], shadows = true, cull = true): THREE.InstancedMesh {
   const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, items.length)); mesh.count = items.length;
   items.forEach((it, i) => { _e.set(it.rx ?? 0, it.ry ?? 0, 0, "YXZ"); _q.setFromEuler(_e); _m.compose(_p.set(...it.p), _q, _s.set(...it.s)); mesh.setMatrixAt(i, _m); mesh.setColorAt(i, _c.set(it.c)); });
   mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  mesh.castShadow = shadows; mesh.receiveShadow = shadows; mesh.frustumCulled = false; return mesh;
+  mesh.castShadow = shadows; mesh.receiveShadow = shadows;
+  // Static batches get a bounding sphere around every instance so the camera can cull them. Moving batches opt out; a sphere baked from the first frame would hide them.
+  if (cull && items.length) {
+    const box = new THREE.Box3(); let pad = 0.5;
+    for (const it of items) { pad = Math.max(pad, it.s[0], it.s[1], it.s[2]); box.expandByPoint(new THREE.Vector3(it.p[0], it.p[1], it.p[2])); }
+    const sphere = box.getBoundingSphere(new THREE.Sphere()); sphere.radius += pad; geo.boundingSphere = sphere; mesh.frustumCulled = true;
+  } else mesh.frustumCulled = false;
+  return mesh;
+}
+export function disposeMesh(mesh: THREE.Object3D | null | undefined) {
+  if (!mesh) return;
+  const m = mesh as THREE.Mesh;
+  m.geometry?.dispose?.();
+  const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+  if (Array.isArray(mat)) mat.forEach(x => x.dispose()); else mat?.dispose?.();
 }

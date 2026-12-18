@@ -67,14 +67,37 @@ export function ensureDefaultDesigns(g: GameState) {
     g.designs.push({ id: h.id, name: h.name, hull: h.id, weapon, defense, engine: 1 }); }
 }
 
+/** Points your sensors listen from: owned stars, and every ship of yours, including ones between stars. */
+export function sensorOrigins(g: GameState): { x: number; y: number }[] {
+  const pts: { x: number; y: number }[] = [];
+  for (const s of g.systems) if (s.owner === 0) pts.push({ x: s.x, y: s.y });
+  for (const sh of g.ships) if (sh.civ === 0) {
+    const here = g.systems[sh.sys]; if (!here) continue;
+    if (sh.transit && sh.route[0]) {
+      const to = g.systems[sh.route[0].sys];
+      const f = to ? Math.min(1, Math.max(0, 1 - sh.eta / Math.max(1, sh.route[0].turns))) : 0;
+      pts.push(to ? { x: here.x + (to.x - here.x) * f, y: here.y + (to.y - here.y) * f } : { x: here.x, y: here.y });
+    } else pts.push({ x: here.x, y: here.y });
+  }
+  if (!pts.length && g.systems[0]) pts.push({ x: g.systems[0].x, y: g.systems[0].y });
+  return pts;
+}
+/** How far, in light-years from Sol, the player can currently see. Ships extend this, not only owned systems. */
+export function explorationReach(g: GameState): number {
+  const range = sensorRange(g), home = g.systems[0]; if (!home) return range;
+  let far = range;
+  for (const o of sensorOrigins(g)) far = Math.max(far, Math.hypot(o.x - home.x, o.y - home.y) + range);
+  for (const s of g.systems) if (s.seen) far = Math.max(far, sysDist(home, s));
+  return far;
+}
 export function updateSensors(g: GameState) {
-  const range = sensorRange(g), mine = g.systems.filter(s => s.owner === 0 || g.ships.some(sh => sh.civ === 0 && sh.sys === s.id && !sh.transit));
+  const range = sensorRange(g);
   // the nearest few stars to each of your systems are always visible, as are the far ends of lanes once you can fly them
-  for (const m of mine) { if (m.owner !== 0) continue; for (const s of g.systems.filter(x => x.id !== m.id).sort((a, b) => sysDist(a, m) - sysDist(b, m) || a.id - b.id).slice(0, 4)) s.seen = true; if (knows(g, "hyperspace")) for (const l of m.lanes) g.systems[l].seen = true; }
+  for (const m of g.systems) if (m.owner === 0) { for (const s of g.systems.filter(x => x.id !== m.id).sort((a, b) => sysDist(a, m) - sysDist(b, m) || a.id - b.id).slice(0, 4)) s.seen = true; if (knows(g, "hyperspace")) for (const l of m.lanes) g.systems[l].seen = true; }
   // wormholes in systems explored before the detection technology existed are found as soon as it does
   if (knows(g, "wormholeDetection")) for (const s of g.systems) if (s.explored && s.wormhole !== null && !s.wormholeKnown) { s.wormholeKnown = true; g.systems[s.wormhole].wormholeKnown = true; g.systems[s.wormhole].seen = true; note(g, `A natural wormhole in ${s.name} leads to ${g.systems[s.wormhole].name}.`, "good"); }
-  for (const s of g.systems) { if (!s.seen && mine.some(m => sysDist(m, s) <= range)) s.seen = true;
-    if (s.seen && s.owner !== null && s.owner !== 0 && knows(g, "alienSignalDetection")) contact(g, s.owner, `Signals from ${s.name}`); }
+  for (const o of sensorOrigins(g)) for (const s of g.systems) if (Math.hypot(s.x - o.x, s.y - o.y) <= range) s.seen = true;
+  for (const s of g.systems) if (s.seen && s.owner !== null && s.owner !== 0 && knows(g, "alienSignalDetection")) contact(g, s.owner, `Signals from ${s.name}`);
 }
 export function contact(g: GameState, civ: number, how: string) {
   const c = g.civs[civ]; if (!c || c.human || c.contact || !c.alive) return; c.contact = true; g.stats.firstContact ??= g.turn;

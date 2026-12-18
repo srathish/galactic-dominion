@@ -19,6 +19,17 @@ export function within(center: number, radius: number, cols: number, rows: numbe
   for (let d = 0; d < radius; d++) { const next: number[] = []; for (const u of frontier) for (const v of neighbors(u, cols, rows)) if (!seen.has(v)) { seen.add(v); next.push(v); } frontier = next; }
   return [...seen];
 }
+/** Top-left of a minimap cell. Odd rows are shifted by half a cell, matching the pointy-top map. */
+export function minimapTileOrigin(col: number, row: number, cell: number): [number, number] {
+  return [col * cell + (row & 1 ? cell / 2 : 0), row * cell * 0.87];
+}
+/** Minimap pixel back to a tile id. The half-cell shift on odd rows has to be removed before the column is read. */
+export function minimapPick(px: number, py: number, cell: number, cols: number, rows: number): number {
+  const row = Math.max(0, Math.min(rows - 1, Math.floor(py / (cell * 0.87))));
+  const shift = row & 1 ? cell / 2 : 0;
+  const col = Math.max(0, Math.min(cols - 1, Math.floor((px - shift) / cell)));
+  return row * cols + col;
+}
 /** World x,z back to a tile id, or -1 outside the map. */
 export function worldToTile(x: number, z: number, cols: number, rows: number): number {
   const px = x + (SQ3 * cols) / 2, pz = z + (1.5 * rows) / 2;

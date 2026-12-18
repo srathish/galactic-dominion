@@ -6,5 +6,8 @@ export function toSave(g: GameState, now: string): SaveFile { return { format: "
 export function fromSave(raw: unknown): GameState | null {
   const s = raw as SaveFile; if (!s || s.format !== "galactic-dominion" || !s.state) return null;
   if (s.version !== SAVE_VERSION || !Array.isArray(s.state.worlds) || !Array.isArray(s.state.systems)) return null;
+  let millions = 0;
+  for (const w of s.state.worlds) for (const st of w.settlements ?? []) { st.density ??= 1; if (w.owner === 0) millions += st.population; }
+  s.state.globalPopulation = millions / 1000;
   return s.state;
 }
