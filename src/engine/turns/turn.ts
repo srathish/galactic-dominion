@@ -7,7 +7,7 @@ import { hash2 } from "../rng";
 import { addSettlement } from "../generation/world";
 import { computeEconomy, districtCost, ecoOf, empireMods, worldHabit, DENSITY, densityLevel, syncPopulation, upgradeCost } from "../economy/economy";
 import { buildMegas, ensureDefaultDesigns, moveShips, note, spawnShip, updateSensors, automateShips } from "../space/space";
-import { resolveCombat } from "../combat/combat";
+import { repairShips, resolveCombat } from "../combat/combat";
 import { civTurn, councilTurn, crisisTurn } from "../diplomacy/diplomacy";
 import { triggerEvents } from "../events/events";
 import { checkVictories } from "../victory/victory";
@@ -113,7 +113,7 @@ export function processTurn(g: GameState): void {
       for (const t of w.tiles) { const h = hash2(t.id, 77, w.seed); if (h >= was && h < w.terraform && ["regolith", "dust", "lava", "toxic", "desert", "ice"].includes(t.terrain)) { t.terrain = GREEN[Math.min(2, Math.floor(t.moisture * 3))]; t.habitability = TERRAIN[t.terrain].habitability; } }
       if (Math.floor(was * 4) !== Math.floor(w.terraform * 4)) note(g, `${body.name} is ${Math.round(w.terraform * 100)}% terraformed.`, "good"); }
   }
-  automateShips(g); moveShips(g); automateShips(g); civTurn(g); resolveCombat(g); buildMegas(g); updateSensors(g); councilTurn(g); crisisTurn(g, SPEED_FACTOR[g.speed]);
+  automateShips(g); moveShips(g); automateShips(g); civTurn(g); resolveCombat(g); repairShips(g); buildMegas(g); updateSensors(g); councilTurn(g); crisisTurn(g, SPEED_FACTOR[g.speed]);
   g.stability = Math.max(0, Math.min(100, g.stability + Math.max(-3, Math.min(3, eco.stabilityTarget - g.stability))));
   syncPopulation(g);
   if (eco.net.energy < 0) note(g, "Energy shortage: production and research are reduced. " + ADVICE.energy, "warn");

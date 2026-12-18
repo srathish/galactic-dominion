@@ -1,5 +1,5 @@
 import { BODY, DEFENSES, DISCOVERIES, HULLS, MEGAS, WEAPONS } from "../../data/space";
-import { TECH_LIST } from "../../data/technologies";
+import { TECH_LIST, TECHS } from "../../data/technologies";
 import { hash2 } from "../rng";
 import { addSettlement, makeSurface } from "../generation/world";
 import { empireMods } from "../economy/economy";
@@ -50,10 +50,17 @@ export function designOf(g: GameState, id: string): ShipDesign {
   return g.designs.find(d => d.id === id) ?? { id, name: "Unknown", hull: "probe", weapon: null, defense: null, engine: 1 };
 }
 export interface ShipStats { name: string; hull: string; role: string; maxHp: number; atk: number; weapon: string | null; defense: string | null; }
+/** How advanced a civilization's arms are, from 1 to 6. A rival's comes from its technology; yours from the Military research you know (+0.5 each). */
+export function militaryLevel(g: GameState, civ: number): number {
+  if (civ !== 0) return g.civs[civ]?.tech ?? 1;
+  return Math.min(6, 1 + 0.5 * g.research.known.filter(t => TECHS[t]?.track === "Military").length);
+}
+/** Military level scales both attack and hull, the same way for everyone. */
+export const militaryFactor = (level: number) => 0.7 + level * 0.45;
 export function shipStats(g: GameState, ship: { civ: number; design: string }): ShipStats {
   const d = designOf(g, ship.design), hull = HULLS[d.hull], def = d.defense ? DEFENSES[d.defense] : null, wpn = d.weapon ? WEAPONS[d.weapon] : null;
-  const tech = ship.civ === 0 ? (knows(g, "neutronium") ? 1.3 : knows(g, "nanotechnology") ? 1.15 : 1) : 0.7 + g.civs[ship.civ].tech * 0.45;
-  return { name: d.name, hull: d.hull, role: hull.role, maxHp: Math.round(hull.hp * (def?.hp ?? 1) * tech), atk: hull.atk * (wpn?.dmg ?? (hull.atk ? 0.8 : 0)) * (ship.civ === 0 ? 1 : 0.7 + g.civs[ship.civ].tech * 0.45), weapon: d.weapon, defense: d.defense };
+  const level = militaryFactor(militaryLevel(g, ship.civ)), plating = ship.civ === 0 ? (knows(g, "neutronium") ? 1.3 : knows(g, "nanotechnology") ? 1.15 : 1) : 1;
+  return { name: d.name, hull: d.hull, role: hull.role, maxHp: Math.round(hull.hp * (def?.hp ?? 1) * level * plating), atk: hull.atk * (wpn?.dmg ?? (hull.atk ? 0.8 : 0)) * level, weapon: d.weapon, defense: d.defense };
 }
 export function fleetPower(g: GameState, civ: number, sys: number | null = null): number { let p = 0; for (const s of g.ships) if (s.civ === civ && (sys === null || (s.sys === sys && !s.transit))) { const st = shipStats(g, s); p += st.atk * 4 + s.hp * 0.25; } return p; }
 export function spawnShip(g: GameState, civ: number, design: string, sys: number, body: number | null): Ship {

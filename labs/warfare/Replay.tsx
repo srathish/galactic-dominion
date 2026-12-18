@@ -50,6 +50,8 @@ export function Replay({ log, speed, playKey, onRound, foeColor }: ReplayProps) 
     const drawShot = (s: Shot, t: number, from: Pos, to: Pos) => {
       const look = WEAPON_LOOK[s.weapon ?? "kinetic"] ?? WEAPON_LOOK.kinetic, k = Math.min(1, t * look.speed);
       if (k <= 0) return false;
+      // a miss flies past its target
+      if (!s.hit) { const ox = (s.from % 2 ? 1 : -1) * (to.r + 22), oy = ((s.from * 7) % 3 - 1) * (to.r + 18); to = { ...to, x: to.x + ox * (s.side === "a" ? 1 : -1) * 0.6, y: to.y + oy }; }
       const x = from.x + (to.x - from.x) * k, y = from.y + (to.y - from.y) * k;
       ctx.save(); ctx.strokeStyle = look.color; ctx.fillStyle = look.color; ctx.shadowColor = look.color; ctx.shadowBlur = 10;
       if (look.kind === "beam") { if (t < 0.35) { ctx.globalAlpha = 1 - t / 0.35; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); ctx.stroke(); } }
@@ -57,6 +59,8 @@ export function Replay({ log, speed, playKey, onRound, foeColor }: ReplayProps) 
       else if (look.kind === "tracer") { const bx = from.x + (to.x - from.x) * Math.max(0, k - 0.12), by = from.y + (to.y - from.y) * Math.max(0, k - 0.12); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(x, y); ctx.stroke(); }
       else { ctx.beginPath(); ctx.arc(x, y, look.kind === "pulse" ? 5 : 4, 0, 7); ctx.fill(); }
       ctx.restore();
+      if (k >= 1 && t < 1.2 && !s.hit) { ctx.save(); ctx.globalAlpha = Math.max(0, 1 - (t - 1 / look.speed) * 3); ctx.fillStyle = "#93a1b8"; ctx.font = "600 11px Barlow Condensed, sans-serif"; ctx.fillText("MISS", to.x, to.y - 8); ctx.restore(); return true; }
+      if (k >= 1 && t < 1.2 && s.crit) { ctx.save(); ctx.globalAlpha = Math.max(0, 1 - (t - 1 / look.speed) * 2); ctx.fillStyle = "#ffd36b"; ctx.font = "700 13px Barlow Condensed, sans-serif"; ctx.textAlign = "center"; ctx.fillText("CRITICAL", to.x, to.y - to.r - 14); ctx.strokeStyle = "#ffd36b"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(to.x, to.y, to.r + 10, 0, 7); ctx.stroke(); ctx.restore(); }
       if (k >= 1 && t < 1.2) { // impact
         const tgt = s.side === "a" ? log.b[s.to] : log.a[s.to];
         ctx.save(); if (tgt?.defense === "shields") { ctx.strokeStyle = "rgba(127,176,230,.85)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(to.x, to.y, to.r + 6, 0, 7); ctx.stroke(); }
