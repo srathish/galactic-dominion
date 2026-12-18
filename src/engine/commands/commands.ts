@@ -1,0 +1,99 @@
+import { SPEED_COST } from "../../data/calendar";
+import { DISTRICTS } from "../../data/districts";
+import { BODY, DEFENSES, EVOLUTIONS, GOVERNMENTS, HULLS, WEAPONS } from "../../data/space";
+import { districtAllowed, districtCost, empireMods, shipCost } from "../economy/economy";
+import { processTurn, techAvailable } from "../turns/turn";
+import { colonize, colonyCapacity, designOf, knows, megaAllowed, note, orderMove, canColonize } from "../space/space";
+import { diplomacyAction } from "../diplomacy/diplomacy";
+import { resolveEvent } from "../events/events";
+import { computeEconomy, ecoOf } from "../economy/economy";
+import { lacking } from "../../data/advice";
+import { neighbors } from "../hex";
+import type { Command, GameState, World } from "../types";
+
+/** Credits to finish the first item in a queue at once. */
+export const rushCost = (remaining: number) => Math.ceil(Math.max(0, remaining) * 2.5);
+export const MARKET_RATE = 2.5;
+/** Settlers found a new city on the same world. They need no Spaceport, only people and room. */
+export const SETTLER = { production: 120, minerals: 40, people: 2 };
+export function settlerBlocked(g: GameState, w: World, s: { population: number; queue: { kind: string }[] }): string | null {
+  const room = colonyCapacity(g.bodies[w.body]) - w.settlements.length - w.settlements.reduce((a, o) => a + o.queue.filter(q => q.kind === "settler").length, 0);
+  if (room <= 0) return `${g.bodies[w.body].name} has room for ${colonyCapacity(g.bodies[w.body])} settlements and they are all taken or planned.`;
+  if (s.population < SETTLER.people) return `Needs at least ${SETTLER.people} million people here. Let the city grow first.`; return null;
+}
+/** Credits to buy one more tile for a settlement. The price climbs as its territory grows. */
+export const tilePrice = (owned: number) => 40 + owned * 12;
+/** The settlement that could buy this tile (it must be unclaimed and touch that settlement's land), or null. */
+export function tileBuyer(w: World, tile: number): number | null {
+  const t = w.tiles[tile]; if (!t || t.owner !== null || t.terrain === "deepOcean") return null;
+  for (const v of neighbors(tile, w.cols, w.rows)) { const o = w.tiles[v].owner; if (o !== null && o >= 0) return o; } return null;
+}
+
+export const MAX_QUEUE = 5;
+/** Applies one player or AI action. Returns an error message, or null if it was accepted and logged. */
+export function applyCommand(g: GameState, c: Command): string | null {
+  const settlement = (world: number, id: number) => { const w = g.worlds[world]; return w && w.owner === 0 ? w.settlements[id] ?? null : null; };
+  switch (c.type) {
+    case "setResearch": if (!techAvailable(g, c.tech)) return "That technology is not available yet."; g.research.current = c.tech; break;
+    case "queueDistrict": {
+      const w = g.worlds[c.world], s = settlement(c.world, c.settlement); if (!s) return "No such settlement."; if (s.queue.length >= MAX_QUEUE) return "The construction queue is full.";
+      if (w.tiles[c.tile]?.owner !== s.id) return "That tile does not belong to this settlement.";
+      if (w.settlements.some(o => o.queue.some(q => q.tile === c.tile))) return "Something is already planned for that tile.";
+      if (!districtAllowed(w, c.tile, c.district, g.research.known)) return "That district cannot be built there.";
+      const cost = districtCost(c.district, empireMods(g), SPEED_COST[g.speed]); if (g.stock.minerals < cost.minerals) return lacking("minerals", `${DISTRICTS[c.district].name} needs ${cost.minerals} minerals and you have ${Math.floor(g.stock.minerals)}.`);
+      g.stock.minerals -= cost.minerals; s.queue.push({ kind: "district", district: c.district, tile: c.tile, label: DISTRICTS[c.district].name, progress: 0, cost: cost.production }); break; }
+    case "queueShip": {
+      const w = g.worlds[c.world], s = settlement(c.world, c.settlement); if (!s) return "No such settlement."; if (s.queue.length >= MAX_QUEUE) return "The construction queue is full.";
+      if (!w.tiles.some(t => t.owner === s.id && t.district === "aerospace")) return "This settlement needs a Spaceport to build ships.";
+      const d = g.designs.find(x => x.id === c.design); if (!d) return "No such ship design."; if (!knows(g, HULLS[d.hull].requires)) return "That hull is not researched.";
+      const elevator = g.systems[g.bodies[w.body].system].megas.some(m => m.id === "spaceElevator" && m.stage > 0) ? 0.75 : 1, base = shipCost(g, d.id, empireMods(g)), cost = { production: Math.round(base.production * elevator * SPEED_COST[g.speed]), minerals: Math.round(base.minerals * elevator) };
+      if (g.stock.minerals < cost.minerals) return lacking("minerals", `${d.name} needs ${cost.minerals} minerals and you have ${Math.floor(g.stock.minerals)}.`);
+      g.stock.minerals -= cost.minerals; s.queue.push({ kind: "ship", design: d.id, label: d.name, progress: 0, cost: cost.production }); break; }
+    case "queueSettler": {
+      const w = g.worlds[c.world], s = settlement(c.world, c.settlement); if (!s) return "No such settlement."; if (s.queue.length >= MAX_QUEUE) return "The construction queue is full.";
+      const why = settlerBlocked(g, w, s); if (why) return why; if (g.stock.minerals < SETTLER.minerals) return lacking("minerals", `Settlers need ${SETTLER.minerals} minerals and you have ${Math.floor(g.stock.minerals)}.`);
+      g.stock.minerals -= SETTLER.minerals; s.queue.push({ kind: "settler", label: "Settlers", progress: 0, cost: Math.round(SETTLER.production * SPEED_COST[g.speed]) }); break; }
+    case "cancelQueue": {
+      const s = settlement(c.world, c.settlement), item = s?.queue[c.index]; if (!s || !item) return "Nothing to cancel.";
+      g.stock.minerals += item.kind === "district" ? districtCost(item.district!, empireMods(g), SPEED_COST[g.speed]).minerals : item.kind === "settler" ? SETTLER.minerals : shipCost(g, item.design!, empireMods(g)).minerals; s.queue.splice(c.index, 1); break; }
+    case "setGovernor": { const s = settlement(c.world, c.settlement); if (!s) return "No such settlement."; s.governor = { mode: c.mode, focus: c.focus }; break; }
+    case "moveShips": {
+      const ships = c.ships.map(id => g.ships.find(s => s.id === id && s.civ === 0)).filter(Boolean); if (!ships.length) return "No ships selected.";
+      if (!g.systems[c.sys]) return "No such system."; if (c.body !== null && g.bodies[c.body]?.system !== c.sys) return "That world is in another system."; if (!g.systems[c.sys].seen) return "You cannot see that star yet.";
+      let err: string | null = null, moved = 0; for (const s of ships) { const e = orderMove(g, s!, c.sys, c.body); if (e) err = e; else { moved++; s!.settle = false; s!.auto = false; } } if (!moved) return err; break; }
+    case "sendColonists": {
+      const b = g.bodies[c.body]; if (!b) return "No such world."; const why = canColonize(g, b); if (why) return why;
+      const ships = c.ships.map(id => g.ships.find(s => s.id === id && s.civ === 0 && designOf(g, s.design).hull === "colony")).filter(Boolean); if (!ships.length) return "No colony ship selected.";
+      let err: string | null = null, sent = 0; for (const s of ships) { if (s!.body === b.id && !s!.transit) { const e = colonize(g, s!); if (e) err = e; else sent++; continue; } const e = orderMove(g, s!, b.system, b.id); if (e) err = e; else { s!.settle = true; s!.auto = false; sent++; } } if (!sent) return err; break; }
+    case "autoColony": { let n = 0; for (const id of c.ships) { const s = g.ships.find(x => x.id === id && x.civ === 0); if (s && designOf(g, s.design).hull === "colony") { s.auto = c.on; if (!c.on && !s.transit && !s.route.length && s.destBody === null) s.settle = false; n++; } } if (!n) return "No colony ship selected."; break; }
+    case "shipAction": {
+      const ship = g.ships.find(s => s.id === c.ship && s.civ === 0); if (!ship) return "No such ship."; if (ship.transit) return "That ship is in transit."; const hull = designOf(g, ship.design).hull;
+      if (c.action === "scrap") g.ships.splice(g.ships.indexOf(ship), 1);
+      else if (c.action === "colonize") { if (hull !== "colony") return "Only a colony ship can found a settlement."; const e = colonize(g, ship); if (e) return e; }
+      else if (c.action === "outpost") { if (hull !== "builder") return "Only a constructor can build an outpost."; if (ship.body === null) return "Fly the constructor to a world first."; const b = g.bodies[ship.body];
+        if (b.world !== null || b.outpost) return "There is already a settlement or outpost here."; if (b.owner !== null && b.owner !== 0) return "Another civilization holds this world."; if (!b.surveyed) return "Survey it first."; { const so = g.systems[b.system].owner; if (so !== null && so !== 0) return `This system belongs to ${g.civs[so]?.name ?? "another civilization"}.`; } if (g.stock.credits < 120) return "An outpost costs 120 credits.";
+        g.stock.credits -= 120; b.outpost = true; b.owner = 0; if (g.systems[b.system].owner === null) g.systems[b.system].owner = 0; g.stats.firstOutpost ??= g.turn; note(g, `Outpost established at ${b.name}. ${BODY[b.type].colonize === null ? "" : "It mines the surface and runs a small laboratory."}`, "good"); }
+      else if (c.action === "gate") { if (hull !== "builder") return "Only a constructor can build a gate."; if (!knows(g, "artificialWormholes")) return "Research Artificial wormholes first."; const s = g.systems[ship.sys]; if (s.gate) return "This system already has a gate."; if (s.owner !== 0) return "You must own the system.";
+        if (g.stock.credits < 600 || g.stock.minerals < 300) return "A gate costs 600 credits and 300 minerals."; g.stock.credits -= 600; g.stock.minerals -= 300; s.gate = true; note(g, `Wormhole gate built at ${s.name}.`, "good"); }
+      break; }
+    case "startMega": { const e = megaAllowed(g, c.sys, c.body, c.mega); if (e) return e; g.systems[c.sys].megas.push({ id: c.mega, body: c.body, stage: 0, progress: -1, done: false }); break; }
+    case "saveDesign": {
+      const d = c.design, hull = HULLS[d.hull]; if (!hull || hull.role !== "war") return "Only warships can be customized."; if (!knows(g, hull.requires)) return "That hull is not researched.";
+      if (d.weapon && (!WEAPONS[d.weapon] || !knows(g, WEAPONS[d.weapon].requires))) return "That weapon is not researched."; if (d.defense && (!DEFENSES[d.defense] || !knows(g, DEFENSES[d.defense].requires))) return "That defense is not researched.";
+      if (!d.name.trim()) return "Give the design a name."; const id = "c:" + d.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-"), i = g.designs.findIndex(x => x.id === id), nd = { id, name: d.name.trim().slice(0, 28), hull: d.hull, weapon: d.weapon, defense: d.defense, engine: 1 };
+      if (i >= 0) g.designs[i] = nd; else { if (g.designs.length >= 30) return "Too many designs."; g.designs.push(nd); } break; }
+    case "setGovernment": { const gov = GOVERNMENTS[c.gov]; if (!gov) return "No such government."; if (g.government === c.gov) return "That is already your government."; if (gov.requires && !knows(g, gov.requires)) return "Technology not researched.";
+      if (g.stock.influence < 60) return lacking("influence", "Changing government costs 60 influence."); g.stock.influence -= 60; g.stability = Math.max(0, g.stability - 8); g.government = c.gov; note(g, `The Commonwealth is now a ${gov.name.toLowerCase()}. The transition unsettled people.`); break; }
+    case "chooseEvolution": { const e = EVOLUTIONS[c.path]; if (!e) return "No such path."; if (g.evolution) return "Your civilization has already chosen its path."; if (e.requires ? !knows(g, e.requires) : g.turn < 40) return "That path is not open yet.";
+      g.evolution = c.path; g.stats.evolution = g.turn; note(g, `Humanity commits to ${e.name.toLowerCase()}.`, "good"); break; }
+    case "diplomacy": { const e = diplomacyAction(g, c.civ, c.action); if (e) return e; break; }
+    case "resolveEvent": { const e = resolveEvent(g, c.choice); if (e) return e; break; }
+    case "rush": { const s = settlement(c.world, c.settlement), item = s?.queue[0]; if (!s || !item) return "Nothing is being built."; const cost = rushCost(item.cost - item.progress); if (g.stock.credits < cost) return lacking("credits", `Rushing this costs ${cost} credits.`); g.stock.credits -= cost; item.progress = item.cost; void computeEconomy; void ecoOf; break; }
+    case "buyTile": { const w = g.worlds[c.world], s = settlement(c.world, c.settlement); if (!s) return "No such settlement."; if (tileBuyer(w, c.tile) === null || !neighbors(c.tile, w.cols, w.rows).some(v => w.tiles[v].owner === s.id)) return "You can only buy an unclaimed tile next to this settlement's land.";
+      const cost = tilePrice(w.tiles.filter(t => t.owner === s.id).length); if (g.stock.credits < cost) return lacking("credits", `That tile costs ${cost} credits.`); g.stock.credits -= cost; w.tiles[c.tile].owner = s.id; break; }
+    case "market": { const n = Math.max(0, Math.round(c.minerals)), cost = Math.ceil(n * MARKET_RATE); if (!n) return "Choose an amount."; if (g.stock.credits < cost) return lacking("credits", `${n} minerals cost ${cost} credits.`); g.stock.credits -= cost; g.stock.minerals += n; break; }
+    case "councilVote": return "No vote is open.";
+    case "endTurn": if (g.event) return "A decision is waiting. Answer it before ending the turn."; processTurn(g); break;
+  }
+  g.log.push(c); return null;
+}

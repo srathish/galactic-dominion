@@ -1,0 +1,182 @@
+import { BODY, DEFENSES, DISCOVERIES, HULLS, MEGAS, WEAPONS } from "../../data/space";
+import { TECH_LIST } from "../../data/technologies";
+import { hash2 } from "../rng";
+import { addSettlement, makeSurface } from "../generation/world";
+import { empireMods } from "../economy/economy";
+import type { Body, GameState, Hop, Note, Ship, ShipDesign, StarSystem, WorldKind } from "../types";
+
+export function note(g: GameState, text: string, kind: Note["kind"] = "info") { g.notes.unshift({ turn: g.turn, text, kind }); if (g.notes.length > 60) g.notes.length = 60; }
+/** Deterministic roll in 0..1 that depends on the turn and a salt, so replays match. */
+export const roll = (g: GameState, a: number, b: number) => hash2(g.turn * 131 + a, b, g.seed);
+export const knows = (g: GameState, tech: string) => g.research.known.includes(tech);
+export const sysDist = (a: StarSystem, b: StarSystem) => Math.hypot(a.x - b.x, a.y - b.y);
+
+/** Turns to fly between two bodies in one star system. */
+export const inSystemTurns = (g: GameState) => (knows(g, "ionPropulsion") ? 1 : 2);
+export function sensorRange(g: GameState): number { return knows(g, "galacticSurveillance") ? 1e9 : knows(g, "gravitationalSensors") ? 100 : knows(g, "deepSpaceProbes") ? 62 : knows(g, "advancedTelescopes") ? 42 : 28; }
+export const canGoInterstellar = (g: GameState) => ["generationShips", "hyperspace", "warpDrive"].some(t => knows(g, t));
+
+/** Every way a civilization's ships can leave a system this turn, with travel time. */
+export function travelEdges(g: GameState, civ: number, from: number): Hop[] {
+  const s = g.systems[from], out: Hop[] = [];
+  if (civ !== 0) { for (const l of s.lanes) out.push({ sys: l, turns: 2, via: "hyperspace" }); if (s.wormhole !== null && g.civs[civ].key === "orinth") out.push({ sys: s.wormhole, turns: 1, via: "wormhole" }); return out; }
+  if (knows(g, "hyperspace")) for (const l of s.lanes) out.push({ sys: l, turns: 1, via: "hyperspace" });
+  const warp = knows(g, "warpDrive"), boost = knows(g, "antimatterPropulsion") ? 1.6 : 1, slow = knows(g, "generationShips");
+  if (warp || slow) {
+    // every star can always reach its three nearest neighbours, so no drive can leave you stranded
+    const third = g.systems.filter(t => t.id !== from).map(t => sysDist(s, t)).sort((a, b) => a - b)[2] ?? 0;
+    for (const t of g.systems) { if (t.id === from) continue; const d = sysDist(s, t);
+      if (warp && d <= Math.max(34 * boost, third)) out.push({ sys: t.id, turns: Math.max(1, Math.ceil(d / (17 * boost))), via: "warp" });
+      else if (slow && d <= Math.max(24, third)) out.push({ sys: t.id, turns: Math.ceil(d * 0.8), via: "sub-light" }); } }
+  if (s.wormhole !== null && s.wormholeKnown) out.push({ sys: s.wormhole, turns: 1, via: knows(g, "wormholeStabilization") ? "wormhole" : "unstable wormhole" });
+  const nexus = g.systems.some(x => x.owner === 0 && x.megas.some(m => m.id === "nexus" && m.done));
+  if ((s.gate || (nexus && s.owner === 0)) && knows(g, "artificialWormholes")) for (const t of g.systems) if (t.id !== from && (t.gate || (nexus && t.owner === 0))) out.push({ sys: t.id, turns: 1, via: "gate" });
+  return out;
+}
+/** Fastest route between two systems, or null if none of the civilization's drives can make it. */
+export function findRoute(g: GameState, civ: number, from: number, to: number): Hop[] | null {
+  if (from === to) return [];
+  const dist = new Map<number, number>([[from, 0]]), prev = new Map<number, Hop & { from: number }>(), open = [from], done = new Set<number>();
+  while (open.length) {
+    open.sort((a, b) => dist.get(a)! - dist.get(b)! || a - b); const u = open.shift()!; if (done.has(u)) continue; done.add(u); if (u === to) break;
+    for (const e of travelEdges(g, civ, u)) { const d = dist.get(u)! + e.turns + (e.via === "unstable wormhole" ? 0.5 : 0); if (d < (dist.get(e.sys) ?? Infinity)) { dist.set(e.sys, d); prev.set(e.sys, { ...e, from: u }); open.push(e.sys); } }
+  }
+  if (!prev.has(to)) return null; const path: Hop[] = []; for (let x = to; x !== from; x = prev.get(x)!.from) { const p = prev.get(x)!; path.unshift({ sys: p.sys, turns: p.turns, via: p.via }); } return path;
+}
+
+export const AI_CLASSES = ["corvette", "frigate", "destroyer", "cruiser", "battleship", "dreadnought", "titan"];
+export function designOf(g: GameState, id: string): ShipDesign {
+  if (id.startsWith("ai:")) { const hull = id.slice(3); return { id, name: HULLS[hull].name, hull, weapon: hull === "corvette" ? "kinetic" : hull === "frigate" ? "missiles" : hull === "destroyer" ? "laser" : "plasma", defense: hull === "cruiser" || hull === "battleship" ? "shields" : "armor", engine: 1 }; }
+  return g.designs.find(d => d.id === id) ?? { id, name: "Unknown", hull: "probe", weapon: null, defense: null, engine: 1 };
+}
+export interface ShipStats { name: string; hull: string; role: string; maxHp: number; atk: number; weapon: string | null; defense: string | null; }
+export function shipStats(g: GameState, ship: { civ: number; design: string }): ShipStats {
+  const d = designOf(g, ship.design), hull = HULLS[d.hull], def = d.defense ? DEFENSES[d.defense] : null, wpn = d.weapon ? WEAPONS[d.weapon] : null;
+  const tech = ship.civ === 0 ? (knows(g, "neutronium") ? 1.3 : knows(g, "nanotechnology") ? 1.15 : 1) : 0.7 + g.civs[ship.civ].tech * 0.45;
+  return { name: d.name, hull: d.hull, role: hull.role, maxHp: Math.round(hull.hp * (def?.hp ?? 1) * tech), atk: hull.atk * (wpn?.dmg ?? (hull.atk ? 0.8 : 0)) * (ship.civ === 0 ? 1 : 0.7 + g.civs[ship.civ].tech * 0.45), weapon: d.weapon, defense: d.defense };
+}
+export function fleetPower(g: GameState, civ: number, sys: number | null = null): number { let p = 0; for (const s of g.ships) if (s.civ === civ && (sys === null || (s.sys === sys && !s.transit))) { const st = shipStats(g, s); p += st.atk * 4 + s.hp * 0.25; } return p; }
+export function spawnShip(g: GameState, civ: number, design: string, sys: number, body: number | null): Ship {
+  const ship: Ship = { id: g.uid++, civ, design, hp: 1, sys, body, route: [], eta: 0, transit: false, destBody: null, inSysEta: 0 }; ship.hp = shipStats(g, ship).maxHp; g.ships.push(ship); return ship;
+}
+/** Designs available by default as hulls unlock. */
+export function ensureDefaultDesigns(g: GameState) {
+  for (const h of Object.values(HULLS)) { if (!knows(g, h.requires) || g.designs.some(d => d.hull === h.id)) continue;
+    const weapon = h.role === "war" ? ["antimatter", "plasma", "laser", "missiles", "kinetic"].find(w => knows(g, WEAPONS[w].requires)) ?? null : null;
+    const defense = h.role === "war" ? ["shields", "armor"].find(x => knows(g, DEFENSES[x].requires)) ?? null : null;
+    g.designs.push({ id: h.id, name: h.name, hull: h.id, weapon, defense, engine: 1 }); }
+}
+
+export function updateSensors(g: GameState) {
+  const range = sensorRange(g), mine = g.systems.filter(s => s.owner === 0 || g.ships.some(sh => sh.civ === 0 && sh.sys === s.id && !sh.transit));
+  // the nearest few stars to each of your systems are always visible, as are the far ends of lanes once you can fly them
+  for (const m of mine) { if (m.owner !== 0) continue; for (const s of g.systems.filter(x => x.id !== m.id).sort((a, b) => sysDist(a, m) - sysDist(b, m) || a.id - b.id).slice(0, 4)) s.seen = true; if (knows(g, "hyperspace")) for (const l of m.lanes) g.systems[l].seen = true; }
+  // wormholes in systems explored before the detection technology existed are found as soon as it does
+  if (knows(g, "wormholeDetection")) for (const s of g.systems) if (s.explored && s.wormhole !== null && !s.wormholeKnown) { s.wormholeKnown = true; g.systems[s.wormhole].wormholeKnown = true; g.systems[s.wormhole].seen = true; note(g, `A natural wormhole in ${s.name} leads to ${g.systems[s.wormhole].name}.`, "good"); }
+  for (const s of g.systems) { if (!s.seen && mine.some(m => sysDist(m, s) <= range)) s.seen = true;
+    if (s.seen && s.owner !== null && s.owner !== 0 && knows(g, "alienSignalDetection")) contact(g, s.owner, `Signals from ${s.name}`); }
+}
+export function contact(g: GameState, civ: number, how: string) {
+  const c = g.civs[civ]; if (!c || c.human || c.contact || !c.alive) return; c.contact = true; g.stats.firstContact ??= g.turn;
+  note(g, `First contact: ${how}. You have met ${c.name}, a Type ${c.tech.toFixed(1)} civilization.`, "good");
+  if (!g.council.formed && g.civs.filter(x => !x.human && x.contact && x.alive).length >= 3) { g.council.formed = true; g.council.nextVote = g.turn + 12; note(g, "Enough civilizations are in contact to form a Galactic Council. Its first vote is in 12 turns.", "good"); }
+}
+function discover(g: GameState, s: StarSystem) {
+  const id = s.anomaly; if (!id) return; s.anomaly = null; g.discoveries.push(id); const d = DISCOVERIES[id];
+  if (id === "derelict") g.research.progress += 250; else if (id === "station") { g.stock.credits += 400; g.stock.minerals += 300; }
+  else if (id === "ruins") { g.stock.culture += 200; g.research.progress += 120; }
+  else if (id === "archive") { const open = TECH_LIST.filter(t => !knows(g, t.id) && t.tier <= 5 && t.pre.every(p => knows(g, p))).sort((a, b) => b.cost - a.cost || a.id.localeCompare(b.id))[0]; if (open) { g.research.known.push(open.id); if (g.research.current === open.id) g.research.current = null; note(g, `The archive at ${s.name} taught you ${open.name}.`, "good"); } }
+  else if (id === "lostGate") { s.gate = true; if (s.wormhole !== null) { s.wormholeKnown = true; g.systems[s.wormhole].wormholeKnown = true; } }
+  else if (id === "signal") { const far = g.civs.filter(c => !c.human && c.alive && !c.contact).sort((a, b) => sysDist(g.systems[a.home], s) - sysDist(g.systems[b.home], s))[0]; if (far) { g.systems[far.home].seen = true; contact(g, far.id, `The signal at ${s.name} was theirs`); } }
+  else if ((id === "dormantAI" || id === "artifact") && !g.event) g.event = { id, data: s.id };
+  note(g, `Discovery at ${s.name}: ${d.name}. ${d.text}`, "good");
+}
+function arriveSystem(g: GameState, ship: Ship, via: string) {
+  const s = g.systems[ship.sys]; if (ship.civ !== 0) { if (s.owner === 0) contact(g, ship.civ, `Their ships entered ${s.name}`); return; }
+  if (via === "unstable wormhole" && roll(g, ship.id, 71) < 0.4) { ship.hp = Math.round(ship.hp * 0.6); note(g, `The unstable wormhole damaged a ship arriving at ${s.name}.`, "warn"); }
+  g.stats.firstInterstellar ??= g.turn;
+  if (!s.explored) { s.explored = true; s.seen = true; for (const b of s.bodies) g.bodies[b].surveyed = true; g.research.progress += 30; note(g, `${s.name} explored: ${s.bodies.length} worlds charted.`);
+    if (s.wormhole !== null && knows(g, "wormholeDetection")) { s.wormholeKnown = true; g.systems[s.wormhole].wormholeKnown = true; g.systems[s.wormhole].seen = true; note(g, `A natural wormhole in ${s.name} leads to ${g.systems[s.wormhole].name}.`, "good"); }
+    discover(g, s); }
+  if (s.owner !== null && s.owner !== 0) contact(g, s.owner, `Your ship reached ${s.name}`);
+}
+function arriveBody(g: GameState, ship: Ship) {
+  if (ship.civ !== 0 || ship.body === null) return; const b = g.bodies[ship.body];
+  if (!b.surveyed) { b.surveyed = true; g.research.progress += 15; g.stats.firstSurvey ??= g.turn; note(g, `${b.name} surveyed: ${BODY[b.type].name.toLowerCase()}. ${BODY[b.type].note}`, "good"); }
+}
+/** Moves every ship one turn along its orders. */
+export function moveShips(g: GameState) {
+  for (const ship of g.ships) {
+    if (ship.route.length) {
+      ship.transit = true; ship.body = null; ship.eta--;
+      if (ship.eta <= 0) { const hop = ship.route.shift()!; ship.sys = hop.sys; ship.transit = false; arriveSystem(g, ship, hop.via); if (ship.route.length) ship.eta = ship.route[0].turns; else if (ship.destBody !== null) ship.inSysEta = ship.civ === 0 ? inSystemTurns(g) : 1; }
+    } else if (ship.destBody !== null) { ship.inSysEta--; if (ship.inSysEta <= 0) { ship.body = ship.destBody; ship.destBody = null; arriveBody(g, ship); } }
+  }
+}
+export function orderMove(g: GameState, ship: Ship, sys: number, body: number | null): string | null {
+  if (ship.transit) return "That ship is between stars and cannot change course.";
+  if (sys !== ship.sys) { if (ship.civ === 0 && !canGoInterstellar(g)) return "No interstellar drive yet. Research generation ships, hyperspace or warp drive.";
+    const r = findRoute(g, ship.civ, ship.sys, sys); if (!r || !r.length) return "No route there with your current drives."; ship.route = r; ship.eta = r[0].turns; ship.destBody = body; ship.transit = true; ship.body = null; return null; }
+  ship.route = []; if (body === ship.body) { ship.destBody = null; return null; } ship.destBody = body; ship.inSysEta = ship.civ === 0 ? inSystemTurns(g) : 1; return null;
+}
+
+export function colonyCapacity(b: Body): number { return b.type === "ring" ? 12 : b.size * 2; }
+export function canColonize(g: GameState, b: Body): string | null {
+  const req = BODY[b.type].colonize; if (req === null) return "This kind of world cannot be settled. Build an outpost instead.";
+  if (!b.surveyed) return "Survey it with a probe first."; if (b.owner !== null && b.owner !== 0) return "Another civilization holds this world."; { const so = g.systems[b.system].owner; if (so !== null && so !== 0) return `This system belongs to ${g.civs[so]?.name ?? "another civilization"}. Take the system first, or settle elsewhere.`; }
+  if (req && !knows(g, req)) return `Needs ${TECH_LIST.find(t => t.id === req)?.name ?? req}.`;
+  if (b.world !== null && g.worlds[b.world].settlements.length >= colonyCapacity(b)) return "This world has no room for another settlement."; return null;
+}
+const COLONY_NAMES = ["Tranquility", "Armstrong", "Ares", "Olympus", "New Hope", "Vostok", "Pioneer", "Horizon", "Meridian", "Concord", "Farpoint", "Aurora", "Haven", "Endeavour", "Zenith", "Landfall", "Sojourn", "Lagrange", "Halcyon", "Perihelion"];
+export function colonize(g: GameState, ship: Ship): string | null {
+  if (ship.body === null) return "Fly the colony ship to a world first."; const b = g.bodies[ship.body], why = canColonize(g, b); if (why) return why;
+  if (b.world === null) { const w = makeSurface(g.worlds.length, b.id, b.seed, b.type as WorldKind, b.size); g.worlds.push(w); b.world = w.id; }
+  const w = g.worlds[b.world], count = g.worlds.reduce((a, x) => a + (x.id ? x.settlements.length : 0), 0), s = addSettlement(w, w.settlements.length === 0 && b.name === "Moon" ? "Tranquility" : w.settlements.length === 0 && b.name === "Mars" ? "Ares" : COLONY_NAMES[(count + 2) % COLONY_NAMES.length] + (count >= COLONY_NAMES.length ? " " + (count + 1) : ""), 0.6, false, 7);
+  if (!s) return "No suitable site is left on this world.";
+  b.owner = 0; w.owner = 0; if (g.systems[b.system].owner === null) g.systems[b.system].owner = 0; g.ships.splice(g.ships.indexOf(ship), 1);
+  g.stats.firstColony ??= g.turn; note(g, `Colony founded: ${s.name} on ${b.name}.`, "good"); return null;
+}
+export function megaAllowed(g: GameState, sys: number, body: number | null, id: string): string | null {
+  const def = MEGAS[id], s = g.systems[sys]; if (!def) return "Unknown project."; if (!knows(g, def.requires)) return "Technology not researched.";
+  if (s.owner !== 0) return "You must own the system."; if (!g.ships.some(x => x.civ === 0 && x.sys === sys && !x.transit && designOf(g, x.design).hull === "builder")) return "A constructor ship must be in the system.";
+  if (s.megas.some(m => m.id === id && m.body === (def.site === "planet" ? body : null))) return "Already built or under way here.";
+  if (def.site === "blackhole" && s.star !== "blackhole") return "Only at a black hole."; if (def.site === "star" && (s.star === "blackhole" || s.star === "neutron")) return "Needs a living star.";
+  if (def.site === "planet" && (body === null || g.bodies[body].owner !== 0 || g.bodies[body].world === null)) return "Needs one of your settled worlds.";
+  if (def.needs && !s.megas.some(m => m.id === def.needs && m.done)) return `Needs a finished ${MEGAS[def.needs].name} here.`;
+  const m = empireMods(g); if (g.stock.credits < def.credits * m.megaCost || g.stock.minerals < def.minerals * m.megaCost) return `Each stage needs ${Math.round(def.credits * m.megaCost)} credits and ${Math.round(def.minerals * m.megaCost)} minerals. Buy minerals on the market or build more industry.`; return null;
+}
+/** Advances megastructures. Each stage is paid for when it starts and then takes a fixed number of turns. */
+export function buildMegas(g: GameState) {
+  const m = empireMods(g);
+  for (const s of g.systems) for (const x of s.megas) {
+    if (x.done || s.owner !== 0) continue; const def = MEGAS[x.id];
+    if (x.progress < 0) { const c = def.credits * m.megaCost, mi = def.minerals * m.megaCost; if (g.stock.credits >= c && g.stock.minerals >= mi) { g.stock.credits -= c; g.stock.minerals -= mi; x.progress = 0; } else continue; }
+    x.progress++;
+    if (x.progress >= def.turns) { x.stage++; x.progress = -1; if (x.stage >= def.stages) { x.done = true; x.progress = 0; g.stats["mega:" + x.id] ??= g.turn; note(g, `${def.name} completed at ${s.name}.`, "good");
+        if (x.id === "ringworld") { const b: Body = { id: g.bodies.length, system: s.id, name: `${s.name} Ringworld`, type: "ring", orbit: 2.5, size: 4, parent: null, world: null, owner: 0, outpost: false, surveyed: true, seed: (g.seed * 53 + s.id * 7919) | 0 }; g.bodies.push(b); s.bodies.push(b.id); } }
+      else note(g, `${def.name} at ${s.name}: stage ${x.stage} of ${def.stages} finished.`); }
+  }
+}
+
+/** Where a colony ship could settle, nearest first. Worlds another of your colony ships is already heading for are left out unless spread is false. */
+export function colonyTargets(g: GameState, ship: Ship, spread = true): { body: number; turns: number; empty: boolean }[] {
+  if (ship.transit) return [];
+  const taken = new Set<number>(); if (spread) for (const o of g.ships) if (o.civ === 0 && o.id !== ship.id && o.settle && designOf(g, o.design).hull === "colony") { const t = o.destBody ?? o.body; if (t !== null) taken.add(t); }
+  const dist = new Map<number, number>(), out: { body: number; turns: number; empty: boolean }[] = [], inter = canGoInterstellar(g);
+  for (const b of g.bodies) {
+    if (b.world === 0 || taken.has(b.id) || canColonize(g, b) !== null) continue; const sys = g.systems[b.system]; if (b.system !== ship.sys && (!inter || !sys.seen || (sys.owner !== null && sys.owner !== 0))) continue;
+    let d = dist.get(b.system); if (d === undefined) { if (b.system === ship.sys) d = 0; else { const r = findRoute(g, 0, ship.sys, b.system); d = r && r.length ? r.reduce((a, h) => a + h.turns, 0) : -1; } dist.set(b.system, d); }
+    if (d < 0) continue; out.push({ body: b.id, turns: d + (b.id === ship.body ? 0 : inSystemTurns(g)), empty: b.world === null || g.worlds[b.world].settlements.length === 0 });
+  }
+  return out.sort((a, b) => a.turns - b.turns || Number(b.empty) - Number(a.empty) || a.body - b.body);
+}
+/** Runs before movement each turn: colony ships with a settle order found their colony when they arrive, and automated ones pick the nearest free world. */
+export function colonyOrders(g: GameState) {
+  for (const ship of g.ships.slice()) {
+    if (ship.civ !== 0 || ship.transit || ship.route.length || ship.destBody !== null || !(ship.settle || ship.auto) || designOf(g, ship.design).hull !== "colony") continue;
+    if (ship.settle && ship.body !== null) { const why = colonize(g, ship); if (why === null) continue; ship.settle = false; if (!ship.auto) { note(g, `A colony ship could not settle ${g.bodies[ship.body].name}: ${why}`, "warn"); continue; } }
+    if (!ship.auto) { ship.settle = false; continue; }
+    const all = colonyTargets(g, ship), t = all.find(x => x.empty) ?? all[0]; if (!t) continue; const b = g.bodies[t.body];
+    if (orderMove(g, ship, b.system, b.id) === null) { ship.settle = true; if (ship.body === b.id) colonize(g, ship); }
+  }
+}

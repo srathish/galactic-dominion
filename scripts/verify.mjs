@@ -1,0 +1,33 @@
+// Browser check of interactions: queue a district, rush it, save, start a new game, load, switch scales, give a ship an order.
+import puppeteer from "puppeteer-core";
+const url = process.argv[2] ?? "http://localhost:4173/";
+const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? "/usr/bin/google-chrome", headless: true, args: ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+const page = await browser.newPage(); await page.setViewport({ width: 1280, height: 800 });
+const errors = []; page.on("pageerror", e => errors.push(e.message)); page.on("console", m => { if (m.type() === "error" && !m.text().includes("ERR_FAILED") && !m.text().includes("404")) errors.push(m.text().slice(0, 200)); });
+await page.setRequestInterception(true); page.on("request", r => (r.url().startsWith(url) ? r.continue() : r.abort()));
+await page.goto(url, { waitUntil: "load" }); const wait = ms => new Promise(r => setTimeout(r, ms)); await wait(4000);
+const click = (sel, text) => page.evaluate((sel, text) => { const el = [...document.querySelectorAll(sel)].find(b => !text || b.textContent.includes(text)); if (!el || el.disabled) return false; el.click(); return true; }, sel, text);
+const text = sel => page.evaluate(sel => document.querySelector(sel)?.textContent ?? "", sel), game = fn => page.evaluate(fn), out = {};
+await click(".select .btn", "Unity"); await wait(600); await click(".build-btn", "Industrial"); await wait(400);
+out.placeBest = await click(".placing .btn", "Place on best tile"); await wait(500); out.queued = (await text(".queue")).includes("Industrial");
+await game(() => { const s = window.__dominion.store; const g = structuredClone(s.getState().game); g.stock.credits = 5000; s.setState({ game: g }); }); await wait(300);
+out.rushed = await click(".select .btn", "Finish now"); await page.keyboard.press("Space"); await wait(800);
+out.districtBuilt = await game(() => window.__dominion.store.getState().game.worlds[0].tiles.filter(t => t.district === "industrial").length >= 2);
+await page.keyboard.press("r"); await wait(500); out.availableList = (await text(".avail")).includes("Reusable rockets"); await click(".avail .chip", "Reusable rockets"); await wait(200); out.researchSet = await click(".tech-preview .btn", "Research"); await page.keyboard.press("Escape");
+for (let i = 0; i < 5; i++) { await page.keyboard.press("Space"); await wait(300); }
+out.turnBeforeSave = await text(".date span");
+await page.evaluate(() => document.querySelector('[aria-label="Save, load and settings"]').click()); await wait(300); out.saved = await click(".sheet .btn", "Save game"); await wait(800);
+await click(".sheet .btn", "Start with a random seed"); await wait(3000); out.turnAfterNew = await text(".date span");
+await page.evaluate(() => document.querySelector('[aria-label="Save, load and settings"]').click()); await wait(300); await click(".sheet .btn", "Load game"); await wait(3000);
+out.turnAfterLoad = await text(".date span"); out.saveLoadWorks = out.turnAfterLoad === out.turnBeforeSave && out.turnAfterNew !== out.turnBeforeSave;
+out.eventModal = await game(() => { const s = window.__dominion.store; for (let i = 0; i < 20 && !s.getState().game.event; i++) s.getState().dispatch({ type: "endTurn" }); return !!s.getState().game.event; }); await wait(500);
+out.eventTitle = await text(".modal.top h2"); out.endTurnBlocked = await page.evaluate(() => document.querySelector(".endturn").disabled);
+out.eventAnswered = await click(".modal.top .btn.choice:not(:disabled)"); await wait(300); out.eventCleared = await game(() => !window.__dominion.store.getState().game.event);
+await game(() => window.__dominion.autoplay(25)); await wait(1500);
+out.systemView = await click(".scalebar .chip", "Sol system"); await wait(2500); out.bodyLabels = await page.evaluate(() => [...document.querySelectorAll("#labels .city-label")].filter(e => e.style.display !== "none").length);
+out.shipsListed = await page.evaluate(() => document.querySelectorAll(".shiprow").length);
+out.shipTicked = await page.evaluate(() => { const c = document.querySelector(".shiprow input:not(:disabled)"); if (!c) return false; c.click(); return true; }); await wait(300);
+out.moveOrder = await game(() => { const s = window.__dominion.store.getState(), mars = s.game.bodies.find(b => b.name === "Mars"); return s.selectedShips.length > 0 && s.dispatch({ type: "moveShips", ships: s.selectedShips, sys: 0, body: mars.id }); });
+out.galaxyView = await click(".scalebar .chip", "Galaxy"); await wait(2500); out.starLabels = await page.evaluate(() => [...document.querySelectorAll("#labels .city-label")].filter(e => e.style.display !== "none").length);
+await page.keyboard.press("Escape"); await wait(200); out.surfaceAgain = await click(".scalebar .chip, .scalebar select", "Earth") || await page.evaluate(() => { window.__dominion.store.getState().goTo("surface", 0); return true; }); await wait(2500);
+out.pageErrors = errors; console.log(JSON.stringify(out, null, 1)); await browser.close();

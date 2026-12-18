@@ -1,0 +1,16 @@
+import puppeteer from "puppeteer-core";
+const url = "http://localhost:4173/";
+const browser = await puppeteer.launch({ executablePath: "/usr/bin/google-chrome", headless: true, args: ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+const page = await browser.newPage(); await page.setViewport({ width: 1440, height: 900 });
+const errors = []; page.on("pageerror", e => errors.push(e.message));
+await page.setRequestInterception(true); page.on("request", r => (r.url().startsWith(url) ? r.continue() : r.abort()));
+await page.goto(url, { waitUntil: "load" }); const wait = ms => new Promise(r => setTimeout(r, ms)); await wait(4000);
+await page.evaluate(() => window.__dominion.store.getState().startScenario("war")); await wait(5000);
+await page.evaluate(() => window.__dominion.store.getState().setPanel("diplomacy")); await wait(600);
+const out = {};
+out.opened = await page.evaluate(() => { const h = [...document.querySelectorAll(".civ-head")].find(b => b.textContent.includes("Thalassic")); if (!h) return false; if (h.getAttribute("aria-expanded") !== "true") h.click(); return true; }); await wait(400);
+out.actions = await page.evaluate(() => [...document.querySelectorAll(".civ.open .build-btn b")].map(b => b.textContent));
+await page.screenshot({ path: "shots/15-war-diplomacy.jpg", type: "jpeg", quality: 82 });
+out.bought = await page.evaluate(() => { const b = [...document.querySelectorAll(".civ.open .build-btn")].find(x => x.textContent.includes("Buy peace")); if (!b) return false; b.click(); return true; }); await wait(500);
+out.status = await page.evaluate(() => window.__dominion.store.getState().game.civs.find(c => c.key === "thalassic").status);
+out.errors = errors; console.log(JSON.stringify(out)); await browser.close();
