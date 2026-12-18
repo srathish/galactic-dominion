@@ -1,4 +1,4 @@
-import { note, roll, shipStats, knows, contact, militaryLevel, militaryFactor, orderMove } from "../space/space";
+import { note, roll, shipStats, knows, contact, militaryLevel, militaryFactor } from "../space/space";
 import { COMBAT_RULES, COUNTERS, DEFENSE_BONUS, HEAL, RANK_NAMES, XP, expectedDamage, rankOf } from "../../data/combat";
 import type { BattleReport, GameState, Ship } from "../types";
 
@@ -44,23 +44,24 @@ export function attackStrength(u: Unit, t: Unit, flankers = 0): number {
  *  Each shot's damage is 30 HP scaled by the ratio of the two strengths (Civ's fourth-power formula), a roll of 80-120%,
  *  and less if the shooter is wounded. Each side aims most shots at its focus (the enemy closest to dying), so ships die,
  *  but a big strength lead is what really decides a fight. Survivors gain experience. */
-export function battle(g: GameState, sys: number, a: number, b: number, log?: BattleLog): BattleReport | null {
-  const A = side(g, a, sys), B = side(g, b, sys);
+/** The heart of every battle: two groups of units exchange fire for up to `rounds` rounds. Mutates the units' hp and returns
+ *  the experience each unit gained, the per-round totals, and (when given) a shot log. rng gives numbers in [0, 1) by key. */
+export function fightUnits(A: Unit[], B: Unit[], rng: (key: number, salt: number) => number, log?: BattleLog, rounds = COMBAT_RULES.roundsPerTurn) {
   if (log) { log.a = A.map(u => ({ ...u })); log.b = B.map(u => ({ ...u })); log.shots = []; log.hpAfterRound = []; }
-  if (!A.length || !B.length) return null;
-  if (!A.some(u => u.atk > 0) && !B.some(u => u.atk > 0)) return null;
-  const report: BattleReport = { turn: g.turn, sys, a, b, rounds: [], aLost: 0, bLost: 0, winner: null };
   const total = (u: Unit[]) => u.reduce((s, x) => s + Math.max(0, x.hp), 0), armed = (u: Unit[]) => u.some(x => x.hp > 0 && x.atk > 0);
-  const gained = new Map<Unit, number>(); const xp = (u: Unit, n: number) => gained.set(u, (gained.get(u) ?? 0) + n);
-  type P = Unit & { pending?: number; killedBy?: Unit };
+  const gained = new Map<Unit, number>(), perRound: { aHp: number; bHp: number; aDmg: number; bDmg: number }[] = [];
+  const xp = (u: Unit, n: number) => gained.set(u, (gained.get(u) ?? 0) + n);
+  type P = Unit & { pending?: number };
   const volley = (from: Unit[], to: Unit[], round: number, salt: number): number => {
     const sideKey = from === A ? "a" : "b", alive = to.filter(u => u.hp > 0); if (!alive.length) return 0; let dealt = 0;
     const firedAt = new Map<Unit, number>();
     from.forEach((u, i) => {
       if (u.hp <= 0 || u.atk <= 0) return;
-      const r = (k: number) => roll(g, sys * 97 + i * 31 + round * 13 + k * 7, salt + k * 101);
+      const r = (k: number) => rng(i * 31 + round * 13 + k * 7, salt + k * 101);
       const left = (t: Unit) => t.hp - ((t as P).pending ?? 0);
-      const open = alive.filter(t => left(t) > 0), pool = open.length ? open : alive;
+      // armed enemies are the targets; unarmed ships are left to be captured once nothing armed is left to protect them
+      const threats = alive.filter(t => t.atk > 0), targets = threats.length ? threats : alive;
+      const open = targets.filter(t => left(t) > 0), pool = open.length ? open : targets;
       const focus = pool.reduce((m, t) => (left(t) < left(m) ? t : m), pool[0]);
       const t = r(1) < COMBAT_RULES.focus ? focus : pool[Math.floor(r(2) * pool.length) % pool.length];
       const atk = attackStrength(u, t, firedAt.get(t) ?? 0), wounded = 1 - COMBAT_RULES.woundedPenalty * (1 - Math.max(0, u.hp) / u.max);
@@ -73,12 +74,39 @@ export function battle(g: GameState, sys: number, a: number, b: number, log?: Ba
     for (const t of firedAt.keys()) xp(t, XP.defend);
     return dealt;
   };
-  for (let r = 0; r < COMBAT_RULES.roundsPerTurn && armed(A) && armed(B) && total(A) > 0 && total(B) > 0; r++) {
+  for (let r = 0; r < rounds && armed(A) && armed(B) && total(A) > 0 && total(B) > 0; r++) {
     const aDmg = volley(A, B, r, 3), bDmg = volley(B, A, r, 5);
     for (const u of [...A, ...B] as P[]) { if (u.pending) { u.hp -= u.pending; u.pending = 0; } if (u.hp > 0 && u.defense === "shields") u.hp = Math.min(u.max, u.hp + COMBAT_RULES.shieldRegen); }
-    report.rounds.push({ aHp: Math.round(total(A)), bHp: Math.round(total(B)), aDmg: Math.round(aDmg), bDmg: Math.round(bDmg) });
+    perRound.push({ aHp: Math.round(total(A)), bHp: Math.round(total(B)), aDmg: Math.round(aDmg), bDmg: Math.round(bDmg) });
     log?.hpAfterRound.push({ a: A.map(u => Math.max(0, Math.round(u.hp))), b: B.map(u => Math.max(0, Math.round(u.hp))) });
   }
+  if (log) log.xpGained = { a: A.map(u => gained.get(u) ?? 0), b: B.map(u => gained.get(u) ?? 0) };
+  return { gained, perRound, aArmed: armed(A), bArmed: armed(B) };
+}
+/** After a fight, which side (if either) is beaten: "a" or "b". A side with nothing armed left is beaten; so is one left
+ *  with under half the other's strength. Stations that still stand keep their side from being beaten. */
+export function beatenSide(A: Unit[], B: Unit[]): "a" | "b" | null {
+  const armed = (u: Unit[]) => u.some(x => x.hp > 0 && x.atk > 0), aUp = armed(A), bUp = armed(B);
+  if (aUp && !bUp) return "b"; if (bUp && !aUp) return "a"; if (!aUp && !bUp) return null;
+  const power = (u: Unit[]) => u.reduce((t, x) => t + (x.hp > 0 ? x.hp * Math.max(1, x.atk) : 0), 0), pa = power(A), pb = power(B);
+  const w = pa < pb * COMBAT_RULES.beatenBelow ? "a" : pb < pa * COMBAT_RULES.beatenBelow ? "b" : null;
+  return w && !(w === "a" ? A : B).some(u => !u.ship && u.hp > 0) ? w : null;
+}
+/** Which of a beaten side's surviving units are captured: every unarmed ship, and warships boarded at low HP.
+ *  If the side has nothing armed left at all, everything that survives is taken. */
+export function capturedUnits(units: Unit[]): Unit[] {
+  const armedLeft = units.some(u => u.hp > 0 && u.atk > 0);
+  return units.filter(u => u.ship && u.hp > 0 && (!armedLeft || u.atk <= 0 || u.hp < COMBAT_RULES.captureHp));
+}
+/** One turn of fighting between two civilizations in a system, Civ V style (see fightUnits). Survivors gain experience. */
+export function battle(g: GameState, sys: number, a: number, b: number, log?: BattleLog): BattleReport | null {
+  const A = side(g, a, sys), B = side(g, b, sys);
+  if (log) { log.a = A.map(u => ({ ...u })); log.b = B.map(u => ({ ...u })); log.shots = []; log.hpAfterRound = []; }
+  if (!A.length || !B.length) return null;
+  if (!A.some(u => u.atk > 0) && !B.some(u => u.atk > 0)) return null;
+  const report: BattleReport = { turn: g.turn, sys, a, b, rounds: [], aLost: 0, bLost: 0, winner: null };
+  const { gained, perRound } = fightUnits(A, B, (key, salt) => roll(g, sys * 97 + key, salt), log);
+  report.rounds = perRound;
   const promoted: string[] = [];
   for (const [units, key] of [[A, "aLost"], [B, "bLost"]] as const) for (const u of units) {
     if (!u.ship) continue; u.ship.fought = g.turn;
@@ -86,27 +114,17 @@ export function battle(g: GameState, sys: number, a: number, b: number, log?: Ba
     u.ship.hp = Math.round(u.hp); const was = rankOf(u.ship.xp); u.ship.xp = (u.ship.xp ?? 0) + (gained.get(u) ?? 0);
     const now = rankOf(u.ship.xp); if (now > was && u.ship.civ === 0) promoted.push(`${shipStats(g, u.ship).name} to ${RANK_NAMES[now]}`);
   }
-  if (log) log.xpGained = { a: A.map(u => gained.get(u) ?? 0), b: B.map(u => gained.get(u) ?? 0) };
   // a side with nothing armed left has lost; if both still stand, one left far weaker withdraws (unless stations hold the system)
-  const aUp = armed(A), bUp = armed(B);
-  report.winner = aUp && !bUp ? a : bUp && !aUp ? b : null;
-  if (report.winner === null && aUp && bUp) {
-    const power = (u: Unit[]) => u.reduce((t, x) => t + (x.hp > 0 ? x.hp * Math.max(1, x.atk) : 0), 0), pa = power(A), pb = power(B);
-    const loser = pa < pb * COMBAT_RULES.withdrawBelow ? a : pb < pa * COMBAT_RULES.withdrawBelow ? b : null, losing = loser === a ? A : B;
-    if (loser !== null && !losing.some(u => !u.ship && u.hp > 0)) { report.winner = loser === a ? b : a; report.retreated = withdraw(g, loser, sys); }
-  }
+  // a beaten side loses its unarmed ships and any warships boarded at low HP: the winner takes them (Civ's prize ships)
+  const beaten = beatenSide(A, B);
+  if (beaten) { const loser = beaten === "a" ? a : b, winner = beaten === "a" ? b : a; report.winner = winner;
+    const prizes = capturedUnits(beaten === "a" ? A : B).map(u => u.ship!).filter(sh => g.ships.includes(sh));
+    for (const sh of prizes) { sh.civ = winner; sh.auto = false; sh.route = []; sh.transit = false; sh.destBody = null; sh.settle = false; sh.xp = 0; }
+    if (prizes.length) { report.captured = prizes.length; if (winner === 0) note(g, `You captured ${prizes.length} ${g.civs[loser].name} ship${prizes.length === 1 ? "" : "s"} at ${g.systems[sys].name}.`, "good"); else if (loser === 0) note(g, `${g.civs[winner].name} captured ${prizes.length} of your ships at ${g.systems[sys].name}.`, "warn"); } }
   g.battles.unshift(report); if (g.battles.length > 12) g.battles.length = 12;
   if (a === 0 || b === 0) { const foe = g.civs[a === 0 ? b : a], lost = a === 0 ? report.aLost : report.bLost, killed = a === 0 ? report.bLost : report.aLost; contact(g, foe.id, "Battle");
     note(g, `Battle at ${g.systems[sys].name} against ${foe.name}: you lost ${lost} ship${lost === 1 ? "" : "s"} and destroyed ${killed}.${promoted.length ? ` Promoted: ${promoted.join(", ")}.` : ""}`, report.winner === 0 ? "good" : "warn"); g.stats.battles = (g.stats.battles ?? 0) + 1; }
   return report;
-}
-/** The beaten side's ships fall back to the nearest system it owns, or as far as they can toward it. Returns how many withdrew. */
-function withdraw(g: GameState, civ: number, sys: number): number {
-  const here = g.ships.filter(s => s.civ === civ && s.sys === sys && !s.transit); if (!here.length) return 0;
-  const from = g.systems[sys], havens = g.systems.filter(s => s.owner === civ && s.id !== sys).sort((x, y) => Math.hypot(x.x - from.x, x.y - from.y) - Math.hypot(y.x - from.x, y.y - from.y));
-  // ships with nowhere to go (no drive, no route) still break off this turn's fight and stay put
-  for (const s of here) { s.auto = false; for (const h of havens.slice(0, 4)) if (orderMove(g, s, h.id, null) === null) break; }
-  return here.length;
 }
 /** Ships heal when they did not fight this turn and are not between stars: 10 HP in the field, 20 in a system you own, 25 where you have a Spaceport. */
 export function repairShips(g: GameState) {
@@ -153,7 +171,7 @@ export function simulateOdds(A0: Unit[], B0: Unit[], runs = 200, turns = 3) {
       const pend = new Map<Unit, number>();
       for (const [from, to] of [[A, B], [B, A]] as const) {
         const fired = new Map<Unit, number>();
-        for (const u of from) { if (u.hp <= 0 || u.atk <= 0) continue; const alive = to.filter(x => x.hp - (pend.get(x) ?? 0) > 0), pool = alive.length ? alive : to.filter(x => x.hp > 0); if (!pool.length) break;
+        for (const u of from) { if (u.hp <= 0 || u.atk <= 0) continue; const live = to.filter(x => x.hp > 0), threats = live.filter(x => x.atk > 0), tg0 = threats.length ? threats : live, alive = tg0.filter(x => x.hp - (pend.get(x) ?? 0) > 0), pool = alive.length ? alive : tg0; if (!pool.length) break;
           const tg = Math.random() < COMBAT_RULES.focus ? pool.reduce((m, x) => (x.hp - (pend.get(x) ?? 0) < m.hp - (pend.get(m) ?? 0) ? x : m), pool[0]) : pool[Math.floor(Math.random() * pool.length)];
           const d = expectedDamage(attackStrength(u, tg, fired.get(tg) ?? 0), tg.def) * (COMBAT_RULES.rollLow + Math.random() * (COMBAT_RULES.rollHigh - COMBAT_RULES.rollLow)) * (1 - COMBAT_RULES.woundedPenalty * (1 - Math.max(0, u.hp) / u.max));
           pend.set(tg, (pend.get(tg) ?? 0) + d); fired.set(tg, (fired.get(tg) ?? 0) + 1); }
@@ -161,7 +179,7 @@ export function simulateOdds(A0: Unit[], B0: Unit[], runs = 200, turns = 3) {
       for (const [u, d] of pend) u.hp -= d; for (const u of [...A, ...B]) if (u.hp > 0 && u.defense === "shields") u.hp = Math.min(u.max, u.hp + COMBAT_RULES.shieldRegen);
     }
     const au = armed(A), bu = armed(B), pw = (u: Unit[]) => u.reduce((t, x) => t + (x.hp > 0 ? x.hp * Math.max(1, x.atk) : 0), 0);
-    if (au && !bu) aWin++; else if (bu && !au) bWin++; else if (au && bu) { const pa = pw(A), pb = pw(B); if (pb < pa * COMBAT_RULES.withdrawBelow) aWin++; else if (pa < pb * COMBAT_RULES.withdrawBelow) bWin++; }
+    if (au && !bu) aWin++; else if (bu && !au) bWin++; else if (au && bu) { const pa = pw(A), pb = pw(B); if (pb < pa * COMBAT_RULES.beatenBelow) aWin++; else if (pa < pb * COMBAT_RULES.beatenBelow) bWin++; }
     aLost += A.filter(u => u.ship && u.hp <= 0).length; bLost += B.filter(u => u.ship && u.hp <= 0).length;
   }
   return { aWin: aWin / runs, bWin: bWin / runs, open: 1 - (aWin + bWin) / runs, aLost: aLost / runs, bLost: bLost / runs };

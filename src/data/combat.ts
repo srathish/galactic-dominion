@@ -33,8 +33,8 @@ export const COMBAT_RULES = {
   flanking: 10, flankingCap: 30,
   /** shields recover this many HP each round */
   shieldRegen: 6,
-  /** after the rounds, a side whose strength is below this share of the other's withdraws */
-  withdrawBelow: 0.5,
+  /** a side whose strength falls below this share of the other's is beaten: its ships under captureHp HP are boarded and captured */
+  beatenBelow: 0.5, captureHp: 25,
   /** station strength before arms bonuses */
   stationStrength: 24
 };

@@ -54,7 +54,7 @@ export function fight(s: Setup): Fight {
   if (!r) return { retreated: 0, shots: 0, kills: 0, log, winner: "none", rounds: 0, aLost: 0, bLost: 0, aHp: sum(log.a), bHp: sum(log.b), aHp0: sum(log.a), bHp0: sum(log.b) };
   const last = r.rounds.at(-1)!;
   const end = log.hpAfterRound.at(-1); const lost = (k: "a" | "b") => end ? end[k].filter(h => h <= 0).length : 0; // ships and stations destroyed
-  return { retreated: r.retreated ?? 0, shots: log.shots.length, kills: log.shots.filter(x => x.kill).length, log, winner: r.winner === 0 ? "attacker" : r.winner === FOE ? "defender" : "draw", rounds: r.rounds.length, aLost: lost("a"), bLost: lost("b"), aHp: last.aHp, bHp: last.bHp, aHp0: sum(log.a), bHp0: sum(log.b) };
+  return { retreated: r.captured ?? 0, shots: log.shots.length, kills: log.shots.filter(x => x.kill).length, log, winner: r.winner === 0 ? "attacker" : r.winner === FOE ? "defender" : "draw", rounds: r.rounds.length, aLost: lost("a"), bLost: lost("b"), aHp: last.aHp, bHp: last.bHp, aHp0: sum(log.a), bHp0: sum(log.b) };
 }
 /** Plays the same battle many times with different luck. */
 export function odds(s: Setup, runs = 500) {

@@ -48,7 +48,7 @@ function App() {
   const result = useMemo(() => fight(s), [s]), units = useMemo(() => roster(s), [s]);
   const foeColor = useMemo(() => stage(s).civs[1].color, []); // eslint-disable-line react-hooks/exhaustive-deps
   const onRound = useCallback((r: number) => setRound(r), []);
-  const winText = result.winner === "attacker" ? (result.retreated ? "You win: they withdraw" : "You win") : result.winner === "defender" ? (result.retreated ? "They win: you withdraw" : "The defender wins") : result.winner === "draw" ? "Undecided this turn" : "No battle: neither side can fight";
+  const winText = result.winner === "attacker" ? (result.retreated ? "You win and capture ships" : "You win") : result.winner === "defender" ? (result.retreated ? "They win and capture ships" : "The defender wins") : result.winner === "draw" ? "Undecided this turn" : "No battle: neither side can fight";
   const three = useMemo(() => threeTurnOdds(s), [s]), table = useMemo(() => matchups(s), [s]);
   return (
     <div className="lab">
@@ -78,7 +78,7 @@ function App() {
           </div>
           <div className={"outcome " + result.winner}><b>{winText}</b><span>You lost {result.aLost} of {result.log.a.length} · they lost {result.bLost} of {result.log.b.length} · {result.rounds} round{result.rounds === 1 ? "" : "s"} · {result.shots} shots, {result.kills} kills</span>
             {result.log.xpGained && <span className="muted">Experience: your survivors gained {Math.round(result.log.xpGained.a.reduce((x, y) => x + y, 0) / Math.max(1, result.log.a.filter(u => u.ship).length))} XP each on average.</span>}
-            {result.retreated > 0 && <span>The beaten side withdrew {result.retreated} ship{result.retreated === 1 ? "" : "s"} to its nearest system.</span>}
+            {result.retreated > 0 && <span>The winner captured {result.retreated} ship{result.retreated === 1 ? "" : "s"}: unarmed ones, and warships boarded under 25 HP.</span>}
             {result.winner === "draw" && <span className="muted">Both sides are still standing. In the game the battle carries on next turn, with the damage kept.</span>}
             {result.winner === "attacker" && s.ownsSystem && <span>Next: with nothing armed of theirs left, a 3-turn siege would take the system.</span>}</div>
           <table className="rounds"><thead><tr><th>Round</th><th>Your damage</th><th>Their damage</th><th>Your hull left</th><th>Their hull left</th></tr></thead>
@@ -90,7 +90,7 @@ function App() {
             {!mc ? <button className="btn gold wide" onClick={() => setMc(odds(s, 500))}>Fight it 500 times</button> : <>
               <div className="bars"><i className="att" style={{ width: pct(mc.att) }} /><i className="draw" style={{ width: pct(mc.draw) }} /><i className="def" style={{ width: pct(mc.def) }} /></div>
               <p><b className="good">You win {pct(mc.att)}</b> · draw {pct(mc.draw)} · <b className="bad">they win {pct(mc.def)}</b></p>
-              <p className="muted">This turn only. On average you lose {mc.aLost.toFixed(1)} ships and they lose {mc.bLost.toFixed(1)}. A side withdrew in {pct(mc.retreats)} of battles. "Draw" means both still stand; it carries on next turn.</p>
+              <p className="muted">This turn only. On average you lose {mc.aLost.toFixed(1)} ships and they lose {mc.bLost.toFixed(1)}. Ships were captured in {pct(mc.retreats)} of battles. "Draw" means both still stand; it carries on next turn.</p>
               <button className="btn small" onClick={() => setMc(odds(s, 500))}>Run again</button></>}
           </section>
           <section><h3>Within 3 turns</h3>
@@ -115,7 +115,7 @@ function App() {
               <li>Counters: railguns +25% vs shields and −15% vs armour; lasers +25% vs armour and −15% vs shields; missiles −40% vs point defence (carriers ignore it).</li>
               <li><b>Damage</b> per shot = 30 × Civ's ratio multiplier × a roll of 80–120%. At 1.5:1 strength the stronger side deals about 39 and takes about 23; at 2:1 about 52 and 17; at 3:1 about 91 and 10. A ship that is hurt deals up to a third less.</li>
               <li>Three rounds per turn, both sides at once. About 65% of shots focus on the enemy closest to dying.</li>
-              <li>If both sides still stand, one with under half the other's strength withdraws (unless it has stations); otherwise it carries on next turn.</li>
+              <li><b>No withdrawing.</b> A side with nothing armed left, or under half the other's strength (and no stations), is beaten: the winner <b>captures</b> its unarmed ships and boards its warships under 25 HP. The rest fight on next turn.</li>
               <li><b>Experience</b>: +5 per round a ship fires, +3 when fired at, +10 per kill. Ranks at 10, 30, 60, 100 and 150 XP (Regular, Veteran, Elite, Ace, Legend), each +15% strength.</li>
               <li><b>Healing</b> per turn without fighting or flying between stars: 10 HP in the field, 20 in your own system, 25 at a Spaceport. Shields restore 6 HP each round in battle.</li>
               <li>If you win and they have nothing armed left in their system, a 3-turn siege takes the whole system.</li>

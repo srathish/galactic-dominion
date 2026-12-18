@@ -299,7 +299,7 @@ describe("combat with odds", () => {
       const { g, foe, sys } = setup(30 + k);
       for (let i = 0; i < 5; i++) { spawnShip(g, 0, "frigate", sys, null); spawnShip(g, foe.id, "frigate", sys, null); }
       let r = battle(g, sys, 0, foe.id)!; losses += r.aLost + r.bLost;
-      if (r.winner === null && !r.retreated) { g.turn++; r = battle(g, sys, 0, foe.id) ?? r; losses += r.aLost + r.bLost; }   // an even fight carries on next turn
+      if (r.winner === null) { g.turn++; r = battle(g, sys, 0, foe.id) ?? r; losses += r.aLost + r.bLost; }   // an even fight carries on next turn
       if (r.winner !== null) decided++; if (r.winner === 0) aWins++; if (r.winner === foe.id) bWins++;
     }
     expect(losses).toBeGreaterThan(40); expect(decided).toBeGreaterThan(20); expect(aWins).toBeGreaterThan(3); expect(bWins).toBeGreaterThan(3);
@@ -327,5 +327,16 @@ describe("civ-style combat", () => {
     const vet = spawnShip(g, 0, "cruiser", sys, null); spawnShip(g, foe.id, "corvette", sys, null); spawnShip(g, foe.id, "corvette", sys, null);
     battle(g, sys, 0, foe.id);
     expect(vet.xp).toBeGreaterThanOrEqual(10); expect(shipStats(g, vet).rank).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("prize ships", () => {
+  it("a beaten side's unarmed and badly damaged ships are captured", () => {
+    const g = newGame(51), foe = g.civs.find(c => !c.human && !c.dormant)!, sys = g.systems.find(s => s.owner === null && s.id !== 0)!.id;
+    foe.status = "war"; foe.contact = true; foe.tech = 1; hull(g, "battleship", "plasma"); hull(g, "corvette", "kinetic"); hull(g, "colony");
+    for (let i = 0; i < 3; i++) spawnShip(g, 0, "battleship", sys, null);
+    const prize = spawnShip(g, foe.id, "colony", sys, null); spawnShip(g, foe.id, "corvette", sys, null);
+    const r = battle(g, sys, 0, foe.id)!;
+    expect(r.winner).toBe(0); expect(prize.civ).toBe(0); expect(g.ships.includes(prize)).toBe(true); expect(r.captured).toBeGreaterThanOrEqual(1);
   });
 });
