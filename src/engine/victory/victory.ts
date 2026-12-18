@@ -2,11 +2,13 @@ import type { Economy } from "../economy/economy";
 import { knows, note } from "../space/space";
 import type { GameState } from "../types";
 
+/** A 60% Council vote before this turn does not elect you. Diplomatic victory was arriving on the first ballot, around the time the Council formed. */
+export const DIPLOMATIC_MIN_TURN = 200;
 export const VICTORIES: Record<string, { name: string; how: string }> = {
   domination: { name: "Domination", how: "Every other major civilization is conquered or your vassal." },
   scientific: { name: "Scientific", how: "Complete the Unified theory of everything." },
   economic: { name: "Economic", how: "With Galactic markets, out-earn every other civilization combined for 30 turns." },
-  diplomatic: { name: "Diplomatic", how: "Be elected leader of the Galactic Council with 60% of the vote." },
+  diplomatic: { name: "Diplomatic", how: `From turn ${DIPLOMATIC_MIN_TURN}, be elected leader of the Galactic Council with 60% of the vote.` },
   cultural: { name: "Cultural", how: "Accumulate overwhelming culture." },
   ascension: { name: "Technological Ascension", how: "Choose an ascension path and complete the transformation." },
   megastructure: { name: "Megastructure", how: "Finish three megastructures, one of them a Dyson sphere." },
@@ -23,7 +25,7 @@ export function checkVictories(g: GameState, eco: Economy) {
   if (knows(g, "unifiedTheory")) win("scientific");
   const others = g.civs.reduce((a, c) => a + (!c.human && c.alive ? c.economy : 0), 0);
   g.econLead = knows(g, "galacticMarkets") && eco.net.credits > others ? g.econLead + 1 : 0; if (g.econLead >= 30) win("economic");
-  if (g.council.leader === 0) win("diplomatic");
+  if (g.council.leader === 0 && g.turn >= DIPLOMATIC_MIN_TURN) win("diplomatic");
   if (g.stock.culture >= cultureGoal(g)) win("cultural");
   if (g.evolution && g.evolution !== "traditional") { g.ascension = Math.min(100, g.ascension + 0.1 + eco.net.science / 12000); if (g.ascension >= 100) win("ascension"); }
   const done = g.systems.flatMap(s => (s.owner === 0 ? s.megas.filter(m => m.done).map(m => m.id) : []));

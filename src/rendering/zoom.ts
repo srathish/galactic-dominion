@@ -74,6 +74,15 @@ export function moonRadius(id: number, size: number, seed: number): number {
   return 2.35 + size * 0.5 + hash2(id, 8, seed) * 1.85;
 }
 
+/** Altitude change for one step of a two-finger pinch. `previous` and `next` are the pixel gap between the fingers.
+ *  Spreading them zooms in, so altitude falls, matching a wheel scroll upward. Each event is capped so one pinch cannot skip a whole scale. */
+export function pinchAltitudeDelta(previous: number, next: number): number {
+  if (!(previous > 0) || !(next > 0) || previous === next) return 0;
+  const raw = Math.log(previous / next) * 0.85;
+  if (Math.abs(raw) < 0.001) return 0;
+  return Math.max(-0.2, Math.min(0.2, raw));
+}
+
 /** Fraction of an in-system hop already flown. 0 at departure. The old view jumped 30% of the way immediately. */
 export function inSystemProgress(eta: number, trip: number): number {
   const total = Math.max(1, trip, eta);
