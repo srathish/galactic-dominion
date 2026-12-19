@@ -4,9 +4,10 @@ import { computeEconomy, ecoOf, empireMods, kardashev, shipCost, worldHabit } fr
 import { gameCalendar, formatYear } from "../engine/calendar/calendar";
 import { MARKET_RATE } from "../engine/commands/commands";
 import { civPower, civSystems, DIPLO_ACTIONS, effectiveTrust, peacePrice, playerPower } from "../engine/diplomacy/diplomacy";
-import { canGoInterstellar, inSystemTurns, knows, sensorRange, shipStats } from "../engine/space/space";
+import { canGoInterstellar, inSystemTurns, knows, sensorRange, shipStats, designStrength } from "../engine/space/space";
 import { cultureGoal, DIPLOMATIC_MIN_TURN, VICTORIES } from "../engine/victory/victory";
 import { SaveSection } from "./Menus";
+import { HULL_STRENGTH, RANK_NAMES } from "../data/combat";
 import { BODY, CIVS, DEFENSES, DISCOVERIES, EVOLUTIONS, GOVERNMENTS, HULLS, MEGAS, WEAPONS } from "../data/space";
 import { ADVICE } from "../data/advice";
 import { ColonyFleet } from "./ColonyFleet";
@@ -104,18 +105,19 @@ function Military({ game }: { game: GameState }) {
     <Modal title="Military" wide>
       <h3>Fleet</h3>
       {mine.length === 0 && <p className="muted">No ships. Build them in a city that has a Spaceport.</p>}
-      <table className="tbl"><thead><tr><th>Ship</th><th>Where</th><th>Hull</th><th>Attack</th><th /></tr></thead><tbody>{mine.slice(0, 40).map(s => { const x = shipStats(game, s); return <tr key={s.id}><td>{x.name}</td><td>{s.transit ? `In transit, ${s.eta} turns` : s.body !== null ? game.bodies[s.body].name : game.systems[s.sys].name}</td><td>{s.hp} of {x.maxHp}</td><td>{x.atk.toFixed(0)}</td><td><button className="btn tiny" onClick={() => { st.selectShips([s.id]); st.goTo(s.transit ? "galaxy" : "system", s.sys); useGame.getState().selectSystem(s.sys); if (s.body !== null) useGame.getState().selectBody(s.body); st.setPanel(null); }}>Go to</button></td></tr>; })}</tbody></table>
+      <table className="tbl"><thead><tr><th>Ship</th><th>Where</th><th>HP</th><th>Strength</th><th>Rank</th><th /></tr></thead><tbody>{mine.slice(0, 40).map(s => { const x = shipStats(game, s); return <tr key={s.id}><td>{x.name}</td><td>{s.transit ? `In transit, ${s.eta} turns` : s.body !== null ? game.bodies[s.body].name : game.systems[s.sys].name}</td><td>{s.hp}/{x.maxHp}</td><td>{Math.round(x.atk || x.strength)}</td><td>{RANK_NAMES[x.rank]}{s.xp ? ` (${s.xp} XP)` : ""}</td><td><button className="btn tiny" onClick={() => { st.selectShips([s.id]); st.goTo(s.transit ? "galaxy" : "system", s.sys); useGame.getState().selectSystem(s.sys); if (s.body !== null) useGame.getState().selectBody(s.body); st.setPanel(null); }}>Go to</button></td></tr>; })}</tbody></table>
       <h3>Ship designer</h3>
       {hulls.length === 0 ? <p className="advice">No warship hulls yet. Research Orbital defense for the Corvette, then Railguns for the Frigate.</p> : (<>
         <div className="row">
-          <select id="d-hull" value={hull} onChange={e => setHull(e.target.value)} aria-label="Hull">{hulls.map(h => <option key={h.id} value={h.id}>{h.name}: hull {h.hp}, attack {h.atk}</option>)}</select>
+          <select id="d-hull" value={hull} onChange={e => setHull(e.target.value)} aria-label="Hull">{hulls.map(h => <option key={h.id} value={h.id}>{h.name}: strength {HULL_STRENGTH[h.id]}</option>)}</select>
           <select id="d-weapon" value={weapon} onChange={e => setWeapon(e.target.value)} aria-label="Weapon">{weapons.length === 0 && <option value="">No weapons researched</option>}{weapons.map(([id, w]) => <option key={id} value={id}>{w.name}</option>)}</select>
           <select id="d-defense" value={defense} onChange={e => setDefense(e.target.value)} aria-label="Defense">{defenses.length === 0 && <option value="">No defenses researched</option>}{defenses.map(([id, d]) => <option key={id} value={id}>{d.name}</option>)}</select>
           <input id="d-name" type="text" placeholder="Design name" value={name} maxLength={28} onChange={e => setName(e.target.value)} aria-label="Design name" />
           <button className="btn gold" onClick={() => { if (st.dispatch({ type: "saveDesign", design: { id: "", name, hull, weapon: weapons.some(w => w[0] === weapon) ? weapon : null, defense: defenses.some(d => d[0] === defense) ? defense : null, engine: 1 } })) { st.say(`Design saved. Build it in any city with a Spaceport.`); setName(""); } }}>Save design</button>
         </div>
-        <p className="muted">{DEFENSES[defense]?.note ?? ""} Railguns beat shields, lasers beat armor, missiles are stopped by point defense.</p></>)}
-      <div className="build">{game.designs.filter(d => HULLS[d.hull].role === "war").map(d => { const c = shipCost(game, d.id, mods); return <div key={d.id} className="btn build-btn static"><span><b>{d.name}</b><small>{HULLS[d.hull].name}, {d.weapon ? WEAPONS[d.weapon].name : "unarmed"}, {d.defense ? DEFENSES[d.defense].name : "no defense"} · {c.production} production, {c.minerals} minerals</small></span></div>; })}</div>
+        {(() => { const d = designStrength(game, { hull, weapon: weapons.some(w => w[0] === weapon) ? weapon : null, defense: defenses.some(x => x[0] === defense) ? defense : null });
+        return <p className="muted">This design: 100 HP, strength {Math.round(d.atk)} when firing and {Math.round(d.strength)} when defending, with your arms technology. {DEFENSES[defense]?.note ?? ""} Railguns beat shields, lasers beat armour, point defence stops missiles.</p>; })()}</>)}
+      <div className="build">{game.designs.filter(d => HULLS[d.hull].role === "war").map(d => { const c = shipCost(game, d.id, mods); return <div key={d.id} className="btn build-btn static"><span><b>{d.name}</b><small>{HULLS[d.hull].name}, {d.weapon ? WEAPONS[d.weapon].name : "unarmed"}, {d.defense ? DEFENSES[d.defense].name : "no defense"} · strength {Math.round(shipStats(game, { civ: 0, design: d.id }).atk)} · {c.production} production, {c.minerals} minerals</small></span></div>; })}</div>
       <h3>Recent battles</h3>
       {game.battles.length === 0 && <p className="muted">None yet.</p>}
       {game.battles.slice(0, 6).map((b, i) => <div key={i} className="battle"><p><b>{game.systems[b.sys].name}, turn {b.turn}:</b> <Dot color={game.civs[b.a].color} />{game.civs[b.a].name} lost {b.aLost}; <Dot color={game.civs[b.b].color} />{game.civs[b.b].name} lost {b.bLost}. {b.winner === null ? "Undecided." : game.civs[b.winner].name + " held the field."}</p>

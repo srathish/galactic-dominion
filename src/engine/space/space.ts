@@ -59,6 +59,11 @@ export function militaryLevel(g: GameState, civ: number): number {
 }
 /** Arms technology as a strength multiplier: +12% per level above 1, the same rule for everyone. */
 export const militaryFactor = (level: number) => 1 + (COMBAT_RULES.armsPerLevel / 100) * (level - 1);
+/** A design's strength before it is saved: firing (0 if unarmed) and defending, for a green ship of yours. */
+export function designStrength(g: GameState, d: { hull: string; weapon: string | null; defense: string | null }) {
+  const pct = COMBAT_RULES.armsPerLevel * (militaryLevel(g, 0) - 1) + (knows(g, "neutronium") ? 20 : knows(g, "nanotechnology") ? 10 : 0), base = (HULL_STRENGTH[d.hull] ?? 5) * (1 + pct / 100);
+  return { atk: HULLS[d.hull]?.atk ? base * (1 + (WEAPON_BONUS[d.weapon ?? "none"] ?? 0) / 100) : 0, strength: base * (1 + (DEFENSE_BONUS[d.defense ?? "none"] ?? 0) / 100) };
+}
 export function shipStats(g: GameState, ship: { civ: number; design: string; xp?: number }): ShipStats {
   const d = designOf(g, ship.design), hull = HULLS[d.hull], rank = rankOf(ship.xp);
   // Civ-style: bonuses are percentages that add together, then multiply the hull's base strength
