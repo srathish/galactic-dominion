@@ -7,8 +7,13 @@ import { applyCommand } from "../engine/commands/commands";
 import { EVENTS } from "../engine/events/events";
 import { newGame } from "../engine/simulation";
 import { automateShips, megaPrice, shipStats, spawnShip } from "../engine/space/space";
-import { battle, repairShips } from "../engine/combat/combat";
+import { battle, repairShips, resolveCombat } from "../engine/combat/combat";
+import { civCanSettle, settleChance } from "../engine/diplomacy/diplomacy";
 import type { GameState, Ship } from "../engine/types";
+import { galaxyOf } from "../engine/types";
+import { interpret } from "../engine/chat/chat";
+import { fromSave, toSave } from "../engine/persistence/save";
+import { findRoute, updateSensors } from "../engine/space/space";
 
 const learn = (g: GameState, ...ids: string[]) => { for (const id of ids) if (!g.research.known.includes(id)) g.research.known.push(id); };
 const end = (g: GameState, n = 1) => { for (let i = 0; i < n; i++) { if (g.event) applyCommand(g, { type: "resolveEvent", choice: EVENTS.find(e => e.id === g.event!.id)!.choices.findIndex(c => !c.can || c.can(g)) }); applyCommand(g, { type: "endTurn" }); } };
@@ -338,5 +343,171 @@ describe("prize ships", () => {
     const prize = spawnShip(g, foe.id, "colony", sys, null); spawnShip(g, foe.id, "corvette", sys, null);
     const r = battle(g, sys, 0, foe.id)!;
     expect(r.winner).toBe(0); expect(prize.civ).toBe(0); expect(g.ships.includes(prize)).toBe(true); expect(r.captured).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("computer civilizations settle their systems", () => {
+  it("settles faster with higher technology, and only worlds its technology allows", () => {
+    const g = newGame(5), c = g.civs.find(x => !x.human && !x.dormant)!;
+    expect(settleChance({ ...c, tech: 2 })).toBeCloseTo(2 * settleChance({ ...c, tech: 1 }));
+    expect(civCanSettle({ ...c, tech: 0.65 }, "terran")).toBe(true);
+    expect(civCanSettle({ ...c, tech: 0.65 }, "barren")).toBe(false);   // pressurized habitats, tier 2
+    expect(civCanSettle({ ...c, tech: 0.95 }, "barren")).toBe(true);
+    expect(civCanSettle({ ...c, tech: 0.95 }, "volcanic")).toBe(false); // extreme environments, tier 3
+    expect(civCanSettle({ ...c, tech: 1.25 }, "gas")).toBe(true);       // outposts need orbital stations, tier 3
+  });
+  it("rivals hold more than their home planet after a long game, all inside their own systems", () => {
+    const g = newGame(5); end(g, 150);
+    const settled = g.bodies.filter(b => b.owner !== null && b.owner !== 0);
+    expect(settled.length).toBeGreaterThan(g.civs.filter(c => !c.human).length);
+    for (const b of settled) { expect(g.systems[b.system].owner).toBe(b.owner); expect(civCanSettle(g.civs[b.owner!], b.type) || g.civs[b.owner!].home === b.system).toBe(true); }
+  });
+});
+describe("sieges", () => {
+  it("a rival system falls after its stations are destroyed and the fleet holds it for three turns", () => {
+    const g = newGame(3), foe = g.civs.find(c => !c.human && !c.dormant)!;
+    foe.status = "war"; foe.contact = true; foe.tech = 1; hull(g, "battleship", "plasma");
+    const sys = g.systems.find(s => s.owner === foe.id && s.id !== foe.home) ?? g.systems[foe.home];
+    g.ships = g.ships.filter(s => s.civ !== foe.id);
+    for (let i = 0; i < 20; i++) spawnShip(g, 0, "battleship", sys.id, null);
+    const need = 3;
+    for (let t = 0; t < need + 2 && sys.owner !== 0; t++) { g.turn++; resolveCombat(g); }
+    expect(sys.owner).toBe(0);
+  });
+});
+
+describe("more than one galaxy", () => {
+  it("a new campaign has other galaxies, each on its own map, joined to the home galaxy only by rifts", () => {
+    const g = newGame(4); expect(g.galaxies!.length).toBeGreaterThan(2);
+    expect(new Set(g.systems.map(s => s.name)).size).toBe(g.systems.length);
+    g.systems.forEach((s, i) => expect(s.id).toBe(i)); g.bodies.forEach((b, i) => expect(b.id).toBe(i)); g.civs.forEach((c, i) => expect(c.id).toBe(i));
+    for (const s of g.systems) { for (const l of s.lanes) expect(galaxyOf(g.systems[l])).toBe(galaxyOf(s)); if (s.wormhole !== null) expect(galaxyOf(g.systems[s.wormhole])).toBe(galaxyOf(s)); for (const b of s.bodies) expect(g.bodies[b].system).toBe(s.id); }
+    for (const x of g.galaxies!.slice(1)) { const ends = g.systems.filter(s => galaxyOf(s) === x.id && s.rift != null); expect(ends.length).toBe(1); expect(galaxyOf(g.systems[ends[0].rift!])).toBe(0); expect(g.systems[ends[0].rift!].rift).toBe(ends[0].id); }
+    for (const c of g.civs) expect(g.systems[c.home].owner).toBe(c.id);
+    expect(g.systems.filter(s => galaxyOf(s) !== 0 && s.seen).length).toBe(0);
+  });
+  it("ships cross a rift once its star is charted, and not before", () => {
+    const g = newGame(4); learn(g, "hyperspace", "warpDrive", "galacticSurveillance");
+    const near = g.systems.find(s => galaxyOf(s) === 0 && s.rift != null)!, far = g.systems[near.rift!];
+    updateSensors(g); expect(far.seen).toBe(false); expect(findRoute(g, 0, 0, far.id)).toBeNull();
+    near.explored = true; updateSensors(g); expect(far.seen).toBe(true);
+    const r = findRoute(g, 0, 0, far.id)!; expect(r[r.length - 1].via).toBe("rift");
+    expect(g.systems.filter(s => galaxyOf(s) !== 0 && s.seen).length).toBe(1);   // full surveillance stops at the edge of the galaxy
+    // a ship on the far side sees its surroundings, not the whole of the other galaxy
+    hull(g, "probe"); spawnShip(g, 0, "probe", far.id, null); updateSensors(g);
+    const there = g.systems.filter(s => galaxyOf(s) === galaxyOf(far)), seen = there.filter(s => s.seen).length;
+    expect(seen).toBeGreaterThan(1); expect(seen).toBeLessThan(there.length);
+    expect(g.systems.filter(s => galaxyOf(s) === 0).every(s => s.seen)).toBe(true);
+  });
+  it("a save from before there were other galaxies gets them when it loads", () => {
+    const g = newGame(4), n = g.systems.filter(s => galaxyOf(s) === 0).length, civs = g.civs.filter(c => c.home < n).length;
+    g.turn = 200; g.bodies = g.bodies.filter(b => b.system < n); g.systems = g.systems.slice(0, n); g.civs = g.civs.slice(0, civs); for (const s of g.systems) { delete s.rift; delete s.galaxy; } delete g.galaxies;
+    const back = fromSave(JSON.parse(JSON.stringify(toSave(g, "now"))))!;
+    expect(back.galaxies!.length).toBeGreaterThan(2); expect(back.systems.length).toBeGreaterThan(n * 2);
+    const late = back.civs.filter(c => c.home >= n && !c.dormant); expect(late.length).toBeGreaterThan(3);
+    for (const c of late) { expect(back.ships.some(s => s.civ === c.id)).toBe(true); expect(back.bodies.filter(b => b.owner === c.id).length).toBeGreaterThan(1); }
+    end(back, 3); expect(back.turn).toBe(203);
+  });
+});
+describe("orders typed as text", () => {
+  const war = (seed = 3) => {
+    const g = newGame(seed), foe = g.civs.find(c => !c.human && !c.dormant && galaxyOf(g.systems[c.home]) === 0)!; foe.contact = true; foe.tech = 1;
+    learn(g, "hyperspace", "warpDrive"); hull(g, "battleship", "plasma"); hull(g, "builder"); for (const s of g.systems) if (galaxyOf(s) === 0) { s.seen = true; s.explored = true; }
+    for (let i = 0; i < 8; i++) spawnShip(g, 0, "battleship", 0, null); spawnShip(g, 0, "builder", 0, null);
+    return { g, foe, target: g.systems.find(s => s.owner === foe.id && s.id !== foe.home) ?? g.systems[foe.home] };
+  };
+  it("sends the number of ships asked for, by name, and tolerates a typo", () => {
+    const { g, target } = war(), free = g.systems.find(s => s.owner === null && galaxyOf(s) === 0)!;
+    const p = interpret(g, `hey send 5 ships to ${free.name.toLowerCase()}`); expect(p.commands).toEqual([{ type: "moveShips", ships: expect.any(Array), sys: free.id, body: null }]);
+    expect((p.commands[0] as { ships: number[] }).ships.length).toBe(5);
+    const typo = free.name.slice(0, -1) + (free.name.endsWith("x") ? "z" : "x"); expect((interpret(g, `move 2 battleships to ${typo}`).commands[0] as { sys: number }).sys).toBe(free.id);
+    expect(interpret(g, `send 3 battle ships to attack ${target.name}`).commands).toEqual([]);     // at peace: it will not start a war
+    expect(interpret(g, "make me a sandwich").commands).toEqual([]);
+  });
+  it("runs a campaign that takes a rival's systems without further orders", () => {
+    const { g, foe } = war(); g.ships = g.ships.filter(s => s.civ !== foe.id);
+    expect(interpret(g, `conquer ${foe.name}`).commands).toEqual([]);
+    for (const c of interpret(g, `declare war on ${foe.name}`).commands) expect(applyCommand(g, c)).toBeNull(); expect(foe.status).toBe("war");
+    const p = interpret(g, `conquer the ${foe.name} with all battleships`); expect(p.commands[0].type).toBe("campaign"); for (const c of p.commands) expect(applyCommand(g, c)).toBeNull();
+    expect(g.ships.filter(s => s.civ === 0 && s.campaign === foe.id).length).toBe(8);
+    const before = g.systems.filter(s => s.owner === foe.id).length; foe.aggr = 0;
+    for (let t = 0; t < 60 && foe.alive; t++) { g.ships = g.ships.filter(s => s.civ !== foe.id); end(g); }
+    expect(g.systems.filter(s => s.owner === foe.id).length).toBeLessThan(before);
+    for (const c of interpret(g, "call off the campaign").commands) applyCommand(g, c); expect(g.ships.some(s => s.campaign != null)).toBe(false);
+  });
+  it("means warships by “ships”, takes mixed groups, and orders ships that are between stars", () => {
+    const { g } = war(), far = g.systems.filter(s => s.owner === null && galaxyOf(s) === 0), a = far[0], b = far[far.length - 1];
+    hull(g, "cruiser", "plasma"); for (let i = 0; i < 3; i++) spawnShip(g, 0, "cruiser", 0, null);
+    const ids = (p: { commands: unknown[] }) => (p.commands[0] as { ships: number[] }).ships.map(id => g.ships.find(s => s.id === id)!);
+    // more asked for than exist: every warship goes, the constructor stays, and the reply says so
+    const all = interpret(g, `send 50 ships to ${a.name}`); expect(ids(all).length).toBe(11); expect(ids(all).every(s => s.design !== "builder")).toBe(true); expect(all.reply).toMatch(/only 11 warships/);
+    expect(ids(interpret(g, `send everything to ${a.name}`)).length).toBe(12);
+    const mix = ids(interpret(g, `send 2 cruisers and 5 battleships to ${a.name}`)); expect(mix.filter(s => s.design === "cruiser").length).toBe(2); expect(mix.filter(s => s.design === "battleship").length).toBe(5);
+    expect(ids(interpret(g, `send them to ${b.name}`, { last: mix.slice(0, 3).map(s => s.id) })).length).toBe(3);
+    // ships already between stars take the order and carry it out when they arrive
+    for (const c of all.commands) expect(applyCommand(g, c)).toBeNull();
+    for (let t = 0; t < 30 && !g.ships.some(s => s.civ === 0 && s.transit && s.design === "battleship"); t++) end(g);
+    const flying = g.ships.filter(s => s.civ === 0 && s.transit && s.design === "battleship"); expect(flying.length).toBeGreaterThan(0);
+    const turn = interpret(g, `send all battleships to ${b.name}`); expect(turn.reply).toMatch(/between stars/); for (const c of turn.commands) expect(applyCommand(g, c)).toBeNull();
+    expect(flying.every(s => s.next?.sys === b.id)).toBe(true);
+    for (let t = 0; t < 80 && flying.some(s => g.ships.includes(s) && (s.sys !== b.id || s.transit)); t++) end(g);
+    expect(flying.filter(s => g.ships.includes(s)).every(s => s.sys === b.id && !s.transit && !s.next)).toBe(true);
+  });
+  it("campaigns against everyone you are at war with in a galaxy", () => {
+    const { g } = war(), name = g.galaxies![1].name, there = g.civs.filter(c => !c.human && !c.dormant && g.systems.some(s => s.owner === c.id && galaxyOf(s) === 1));
+    for (const s of g.systems) { s.seen = true; s.explored = true; } for (const c of there) c.contact = true;
+    expect(interpret(g, `attack all of ${name} galaxy`).commands).toEqual([]);                       // at peace: it will not start a war
+    const war1 = interpret(g, `declare war on everyone in ${name}`); expect(war1.commands.length).toBe(there.length); for (const c of war1.commands) applyCommand(g, c);
+    const p = interpret(g, `attack all of ${name}`); expect(p.commands).toEqual([{ type: "campaign", ships: expect.any(Array), civ: null, galaxy: 1 }]); for (const c of p.commands) expect(applyCommand(g, c)).toBeNull();
+    expect(g.ships.filter(s => s.civ === 0 && s.campaign === -2).length).toBe(8);
+    // a big fleet splits into task forces and goes for several systems at once
+    for (let i = 0; i < 52; i++) spawnShip(g, 0, "battleship", 0, null);
+    for (const c of interpret(g, `attack all of ${name}`).commands) expect(applyCommand(g, c)).toBeNull();
+    const heading = new Set(g.ships.filter(s => s.civ === 0 && s.campaign === -2 && s.route.length).map(s => s.route[s.route.length - 1].sys)); expect(heading.size).toBe(3);
+    expect([...heading].every(id => galaxyOf(g.systems[id]) === 1 && g.civs[g.systems[id].owner!].status === "war")).toBe(true);
+    for (const c of there) c.status = "peace"; end(g); expect(g.ships.some(s => s.campaign != null)).toBe(false);   // no enemies left there: the fleet stands down
+  });
+  it("understands other ways of saying things", () => {
+    const { g } = war();
+    expect(interpret(g, "i need 3 battleships")).toEqual(interpret(g, "build 3 battleships")); expect(interpret(g, "i need 3 battleships").reply).not.toMatch(/didn't understand/);
+    expect(interpret(g, "create a constructor")).toEqual(interpret(g, "build a constructor"));
+    expect(interpret(g, "skip 3").commands.length).toBe(3); expect(interpret(g, "next").commands).toEqual([{ type: "endTurn" }]);
+    expect(interpret(g, "who am i at war with").reply).toMatch(/Turn \d+/);
+    expect(interpret(g, "explore").reply).toMatch(/no probes or scouts|Auto on/);
+  });
+  it("understands turns, research, automation, building and reports", () => {
+    const { g } = war();
+    expect(interpret(g, "end 3 turns").commands.length).toBe(3); expect(interpret(g, "next turn").commands).toEqual([{ type: "endTurn" }]);
+    expect(interpret(g, "put all constructors on auto").commands).toEqual([{ type: "autoShip", ships: [g.ships.find(s => s.design === "builder")!.id], on: true }]);
+    expect(interpret(g, "research fusion propulsion").commands[0].type).toMatch(/setResearch/);
+    expect(interpret(g, "status").reply).toMatch(/8 battleships/i);
+    // an order to automate ships that names no kind is not guessed at
+    expect(interpret(g, "automate them to spread amongst the stars").commands).toEqual([]);
+    // two orders in one line: the second is read as if the first had happened
+    const foe = g.civs.find(c => !c.human && c.contact)!, two = interpret(g, `declare war on ${foe.name} and conquer ${foe.name} with all battleships`);
+    expect(two.commands.map(c => c.type)).toEqual(["diplomacy", "campaign"]); expect(foe.status).toBe("peace");
+    expect(interpret(g, "show andromeda").look).toEqual({ galaxy: 1 });
+    const mega = interpret(g, "build a dyson swarm at sol"); expect(mega.commands[0]).toMatchObject({ type: "startMega", sys: 0, mega: "dysonSwarm" }); expect(mega.reply).toMatch(/about \d+ turns in all/);
+    expect(interpret(g, "research reusable rockets").reply).toMatch(/about \d+ turns?/);
+  });
+});
+
+describe("building ships by text", () => {
+  it("queues colony ships that go on Auto when built, and says how long they take", () => {
+    const g = newGame(3); learn(g, "reusableRockets", "hyperspace"); hull(g, "colony"); g.designs.find(d => d.id === "colony")!.name = "Colony ship"; g.stock.minerals = 1e5;
+    const w = g.worlds[0], s = w.settlements[0], t = w.tiles.find(x => x.owner === s.id && !x.district && !x.urban)!; t.district = "aerospace";
+    const p = interpret(g, "make 3 colonyships and automate them to spread amongst the stars");
+    expect(p.commands.length).toBeGreaterThan(0); expect(p.commands.every(c => c.type === "queueShip" && c.auto === true)).toBe(true);
+    expect(p.reply).toMatch(/ready in \d+ turn/); expect(p.reply).toMatch(/on Auto as built/);
+    // "finish now" buys them at once; with too little money it buys what it can
+    g.stock.credits = 1e6; const now = interpret(g, "build 2 colony ships and finish now");
+    expect(now.commands.map(c => c.type)).toEqual(["queueShip", "queueShip", "rush", "rush"]); expect(now.reply).toMatch(/Finished 2 ships now for [\d,]+ credits/);
+    const poor = structuredClone(g); poor.stock.credits = 0; for (const c of interpret(poor, "build 2 colony ships").commands) applyCommand(poor, c);
+    expect(interpret(poor, "finish now").commands).toEqual([]); expect(interpret(poor, "finish now").reply).toMatch(/nothing was bought/);
+    for (const c of p.commands) expect(applyCommand(g, c)).toBeNull();
+    const before = g.ships.filter(x => x.civ === 0 && x.design === "colony").length, rush = interpret(g, "finish now"); for (const c of rush.commands) expect(applyCommand(g, c)).toBeNull();
+    expect(g.ships.filter(x => x.civ === 0 && x.design === "colony").length).toBe(before + p.commands.length); expect(g.ships.filter(x => x.design === "colony").every(x => x.auto)).toBe(true);
+    for (let i = 0; i < 80 && !g.ships.some(x => x.civ === 0 && x.design === "colony") && g.worlds.filter(x => x.owner === 0).length < 2; i++) end(g);
+    expect(g.ships.filter(x => x.civ === 0 && x.design === "colony").every(x => x.auto) || g.worlds.filter(x => x.owner === 0).length > 1).toBe(true);
   });
 });

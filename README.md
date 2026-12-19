@@ -35,6 +35,19 @@ The goal box above the minimap always shows the next thing to try. In short:
 5. Research Fusion propulsion and then Generation ships, Hyperspace navigation or Warp drive to reach other stars.
 6. Meet other civilizations, sign treaties or fight them, choose what humanity becomes, and pursue any of nine victories.
 
+7. Chart the star at the rim that has a rift (a teal ring on the galaxy map) and your ships can cross to another galaxy: Andromeda, Triangulum or Centaurus A, each with its own civilizations. The galaxy button at the top of the screen switches between their maps.
+
+### Orders by text
+
+Press T (or /) and type an order instead of clicking. It is a built-in parser, not an AI service, and it never starts a war by itself.
+
+- `send 5 ships to attack Xanve`, `move all destroyers from Sol to Zepharn`, `send everything home`
+- `conquer the Aetherian Concord with all battleships` starts a campaign: those ships take that civilization's systems one after another until you say `call off the campaign`
+- `declare war on the Sylari Union`, `make peace with the Ilmari`
+- `build 10 battleships`, `build a Dyson sphere at Sol`, `build a gate at Wynune`
+- `put all constructors on auto`, `research warp drive`, `end 5 turns`, `status`, `show Andromeda`
+- `cancel that` takes back your last typed order: everything is restored if nothing has happened since, otherwise the ships it sent are stopped
+
 Controls: drag or W A S D to move, wheel or pinch to zoom, right-drag or Q and E to rotate, Space to end the turn, R for research, G for the galaxy, Escape to back out.
 
 In the browser console, `__dominion.autoplay(50)` lets the built-in governor play 50 turns for you.

@@ -2,7 +2,8 @@
 import type { ThreeEvent } from "@react-three/fiber";
 import { useGame, type Tip } from "../state/store";
 import { BODY, DEFENSES, HULLS, MEGAS, STAR, WEAPONS } from "../data/space";
-import { megaPrice, shipStats } from "../engine/space/space";
+import { galaxyName, megaPrice, shipStats } from "../engine/space/space";
+import { galaxyOf } from "../engine/types";
 import { RANK_NAMES } from "../data/combat";
 import { DISTRICTS } from "../data/districts";
 import { TERRAIN } from "../data/terrain";
@@ -37,7 +38,7 @@ export function bodyTip(g: GameState, b: Body): Tip {
   const def = BODY[b.type], w: World | null = b.world !== null ? g.worlds[b.world] : null;
   const lines = [def.note, `Owner: ${owner(g, b.owner)}.`];
   if (w && w.settlements.length) lines.push(`${w.settlements.length} ${w.settlements.length === 1 ? "city" : "cities"}, ${people(w.settlements.reduce((n, s) => n + s.population, 0))}.`);
-  if (b.outpost) lines.push("Has an outpost: adds this world's resources to your empire.");
+  if (b.outpost) lines.push(b.owner === 0 ? "Has an outpost: adds this world's resources to your empire." : "Has an outpost.");
   if (!b.surveyed) lines.push("Not surveyed yet. Send a probe.");
   if (w && w.owner === 0) lines.push("Double-click, or scroll in on it, to open its surface.");
   else if (def.colonize !== null && b.owner === null) lines.push("Can be settled with a colony ship" + (def.colonize ? " once you have the research." : "."));
@@ -53,6 +54,7 @@ export function starTip(g: GameState, sys: StarSystem): Tip {
   if (sys.megas.length) lines.push("Megastructures: " + sys.megas.map(m => MEGAS[m.id]?.name ?? m.id).join(", ") + ".");
   if (sys.gate) lines.push("Has a jump gate.");
   if (sys.wormhole !== null && sys.wormholeKnown) lines.push(`A wormhole links it to ${g.systems[sys.wormhole].name}.`);
+  if (sys.rift != null && (sys.explored || g.systems[sys.rift].explored)) lines.push(`A rift here leads to ${g.systems[sys.rift].name} in ${galaxyName(g, galaxyOf(g.systems[sys.rift]))}.`);
   return { title: sys.name, kind: STAR[sys.star].name, lines };
 }
 

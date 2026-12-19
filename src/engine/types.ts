@@ -23,7 +23,7 @@ export interface Tile {
   district: DistrictId | null;
   urban: boolean; landmass: number;
 }
-export interface QueueItem { kind: "district" | "ship" | "settler" | "upgrade"; district?: DistrictId; tile?: number; design?: string; label: string; progress: number; cost: number; /** Minerals charged when this was queued. Cancel refunds this figure, which already includes a space-elevator discount. */ minerals?: number; }
+export interface QueueItem { kind: "district" | "ship" | "settler" | "upgrade"; district?: DistrictId; tile?: number; design?: string; label: string; progress: number; cost: number; /** Minerals charged when this was queued. Cancel refunds this figure, which already includes a space-elevator discount. */ minerals?: number; /** a ship that goes on Auto as soon as it is built */ auto?: boolean; }
 export interface Settlement {
   id: number; name: string; tile: number; capital: boolean;
   population: number; baseHousing: number; border: number; queue: QueueItem[];
@@ -48,7 +48,14 @@ export interface StarSystem {
   wormhole: number | null; wormholeKnown: boolean;
   owner: number | null; explored: boolean; seen: boolean;
   anomaly: string | null; megas: Mega[]; gate: boolean; siege: number; siegeBy: number | null;
+  /** Which galaxy this star is in. Missing means the home galaxy (0). Every galaxy has its own map; x and y are local to it. */
+  galaxy?: number;
+  /** The star at the far end of an intergalactic rift here, in another galaxy. */
+  rift?: number | null;
 }
+/** One galaxy of the campaign. The first is the home galaxy. */
+export interface Galaxy { id: number; name: string; }
+export const galaxyOf = (s: { galaxy?: number } | undefined | null): number => s?.galaxy ?? 0;
 export interface ShipDesign { id: string; name: string; hull: string; weapon: string | null; defense: string | null; engine: number; }
 export interface Hop { sys: number; turns: number; via: string; }
 export interface Ship {
@@ -61,6 +68,11 @@ export interface Ship {
   fought?: number;
   /** combat experience; ranks at 10, 30, 60, 100 and 150 */
   xp?: number;
+  /** A standing order to conquer this civilization: the ship keeps moving on its systems, one after another, until it is gone. */
+  /** On a standing campaign: the civilization to conquer, or -(galaxy + 1) for every enemy in that galaxy. */
+  campaign?: number | null;
+  /** An order given while the ship was between stars: where it goes as soon as it arrives. */
+  next?: { sys: number; body: number | null } | null;
 }
 export interface Civ {
   id: number; key: string; name: string; color: string; human: boolean; alive: boolean; dormant: boolean;
@@ -76,7 +88,7 @@ export type Command =
   | { type: "setResearch"; tech: string }
   | { type: "setResearchGoal"; tech: string | null }
   | { type: "queueDistrict"; world: number; settlement: number; district: DistrictId; tile: number }
-  | { type: "queueShip"; world: number; settlement: number; design: string }
+  | { type: "queueShip"; world: number; settlement: number; design: string; auto?: boolean }
   | { type: "queueSettler"; world: number; settlement: number }
   | { type: "cancelQueue"; world: number; settlement: number; index: number }
   | { type: "setGovernor"; world: number; settlement: number; mode: "manual" | "assisted" | "auto"; focus: Focus }
@@ -85,6 +97,7 @@ export type Command =
   | { type: "autoColony"; ships: number[]; on: boolean }
   | { type: "autoShip"; ships: number[]; on: boolean }
   | { type: "stopShips"; ships: number[] }
+  | { type: "campaign"; ships: number[]; civ: number | null; galaxy?: number }
   | { type: "shipAction"; ship: number; action: "colonize" | "outpost" | "gate" | "scrap" }
   | { type: "startMega"; sys: number; body: number | null; mega: string }
   | { type: "saveDesign"; design: ShipDesign }
@@ -101,6 +114,8 @@ export type Command =
 export interface GameState {
   version: number; seed: number; speed: Speed; turn: number;
   worlds: World[]; bodies: Body[]; systems: StarSystem[]; ships: Ship[]; designs: ShipDesign[]; civs: Civ[];
+  /** Every galaxy in the campaign, the home galaxy first. Added to older saves when they load. */
+  galaxies?: Galaxy[];
   stock: { credits: number; minerals: number; culture: number; influence: number };
   income: Yields;
   /** goal: a technology further down the web; research then works through everything it needs, cheapest step first. */

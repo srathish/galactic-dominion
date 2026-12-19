@@ -5,8 +5,10 @@ import { isRecoverySave } from "../engine/persistence/save";
 import type { Command, DistrictId, GameState } from "../engine/types";
 import { idbGet } from "./db";
 import { listSaves, newSaveId, readSave, writeSave, type SaveMeta } from "./saves";
-import { explorationReach, updateSensors } from "../engine/space/space";
-import { ALTITUDE_JUMP, GALAXY_SWITCH, SURFACE_SWITCH, scaleForAltitude, zoomCeiling } from "../rendering/zoom";
+import { explorationReach, galaxyName, updateSensors } from "../engine/space/space";
+import { galaxyOf } from "../engine/types";
+import { interpret } from "../engine/chat/chat";
+import { ALTITUDE_JUMP, GALAXY_SWITCH, SURFACE_SWITCH, scaleForAltitude, zoomCeiling, zoomFrame } from "../rendering/zoom";
 import { makeScenario } from "../engine/simulation/scenario";
 import { sfx } from "./audio";
 
@@ -37,7 +39,17 @@ interface Store {
   confirmWar: { civ: number; ships: number[]; sys: number; body: number | null } | null; resolveWar(choice: "war" | "move" | "cancel"): void;
   toast: { text: string; n: number } | null; lowQuality: boolean; largeText: boolean; savedAt: string | null; seenVictories: number; launchFx: number; recoverySave: boolean;
   dispatch(c: Command): boolean;
+  /** Applies a command and returns why it was refused, or null. dispatch() is this plus a message on screen. */
+  exec(c: Command): string | null;
+  /** Orders typed as text: what was said and what was done about it. */
+  chatLog: { from: "you" | "game"; text: string; bad?: boolean }[]; chatOpen: boolean; setChatOpen(v: boolean): void; chat(text: string): void;
+  /** The last typed order that changed something: the game before and after it, and the ships it moved. "cancel that" takes it back. */
+  chatUndo: { text: string; before: GameState; after: GameState; ships: number[] } | null;
+  /** the ships of the last typed order, so the next one can say “them” */
+  chatLast: number[];
   goTo(scale: Scale, id?: number): void;
+  /** Shows another galaxy's map, centred on the star you know best there. */
+  viewGalaxy(id: number): void;
   setAltitude(n: number, keepGoal?: boolean): void;
   select(tile: number | null): void; setHover(tile: number | null): void; selectBody(id: number | null): void; selectSystem(id: number | null): void; selectShips(ids: number[]): void; setMoveMode(v: boolean): void;
   setPanel(p: Panel): void; setPlacing(d: DistrictId | null): void; setLayer(l: Layer): void;
@@ -46,6 +58,8 @@ interface Store {
   startNew(seed: number, opts?: GameOptions): void; startScenario(kind: string): void; save(slot?: string, snapshot?: GameState): Promise<void>; load(slot?: string): Promise<boolean>;
 }
 let counter = 0, lastBlockedSay = 0;
+/** "cancel that", "undo", "never mind": taking back the last typed order. */
+const isCancel = (t: string) => /^(please )?(undo|cancel|never ?mind|scratch that|take (that|it) back|belay)( that| it| this)?( (the |my )?(last |previous )?(order|command|one))?[.! ]*$/i.test(t.trim());
 /** A tooltip: what something is and what it does. */
 export interface Tip { title: string; kind?: string; lines: string[]; /** set by a menu button rather than the 3D map */ ui?: boolean }
 
@@ -65,16 +79,46 @@ export const useGame = create<Store>((set, get) => ({
   setFocusBody: id => { if (get().focusBody !== id) set({ focusBody: id }); },
   selectedTile: null, hoverTile: null, selectedBody: null, selectedSystem: null, selectedShips: [], moveMode: false,
   screen: "title", loading: null, currentSave: null, drag: null, dragTarget: null, confirmWar: null, panel: null, placing: null, layer: "none", focus: null, cityTab: "districts", toast: null, lowQuality: false, largeText: false, savedAt: null, seenVictories: 0, launchFx: 0, recoverySave: false,
-  dispatch(c) {
+  dispatch(c) { const err = get().exec(c); if (err) { get().say(err); sfx("error"); return false; } return true; },
+  chatLog: [], chatOpen: false, setChatOpen: v => { if (get().chatOpen !== v) set({ chatOpen: v }); },
+  chatUndo: null, chatLast: [],
+  chat(text) {
+    const push = (reply: string, bad = false) => set({ chatLog: [...get().chatLog, { from: "you" as const, text }, { from: "game" as const, text: reply, bad }].slice(-60), chatOpen: true });
+    if (isCancel(text)) {
+      const u = get().chatUndo, g = get().game;
+      if (!u) return push("There is no typed order to cancel.");
+      // nothing has happened since: put the game back exactly as it was before the order
+      if (g === u.after) { set({ game: u.before, chatUndo: null, selectedShips: get().selectedShips.filter(id => u.before.ships.some(s => s.id === id && s.civ === 0)) }); sfx("click"); return push(`Cancelled “${u.text}”. Everything is as it was before that order.`); }
+      // the game has moved on: the most that can be done is to stop the ships that order sent
+      const ships = u.ships.filter(id => g.ships.some(s => s.id === id && s.civ === 0 && (s.route.length > 0 || s.destBody !== null || s.campaign != null)));
+      if (!ships.length) { set({ chatUndo: null }); return push(`“${u.text}” can no longer be cancelled: turns have passed and nothing it started is still under way.`, true); }
+      get().exec({ type: "campaign", ships, civ: null }); const err = get().exec({ type: "stopShips", ships }); set({ chatUndo: null });
+      return push(err ? `The campaign order is cancelled, but the ships from “${u.text}” are between stars and will finish their jump.` : `Stopped the ${ships.length} ship${ships.length === 1 ? "" : "s"} still carrying out “${u.text}”. Any already between stars finish that jump. Other effects of the order stand, because turns have passed.`);
+    }
+    const st = get(), plan = interpret(st.game, text, { system: st.system, last: st.chatLast });
+    let done = 0, err: string | null = null;
+    for (const c of plan.commands) { err = get().exec(c); if (err) break; done++; if (c.type === "endTurn" && get().game.event) break; }
+    const stopped = !err && done < plan.commands.length ? ` Stopped after ${done} turn${done === 1 ? "" : "s"}: a decision is waiting.` : "";
+    const reply = err ? (done ? `${plan.reply} But after ${done} of ${plan.commands.length} steps: ${err}` : err) : plan.reply + stopped;
+    if (err) sfx("error");
+    push(reply, !!err);
+    const named = plan.commands.flatMap(c => ("ships" in c ? c.ships : "ship" in c ? [c.ship] : [])); if (done && named.length) set({ chatLast: named });
+    // ending a turn cannot be taken back; anything else that changed the game can
+    if (done && !plan.commands.some(c => c.type === "endTurn")) set({ chatUndo: { text, before: st.game, after: get().game, ships: plan.commands.flatMap(c => ("ships" in c ? c.ships : "ship" in c ? [c.ship] : [])) } });
+    if (!err && plan.look) { const u = get(), g = u.game;
+      if (plan.look.galaxy !== undefined) u.viewGalaxy(plan.look.galaxy);
+      else if (plan.look.sys !== undefined && g.systems[plan.look.sys]?.seen) { const s = g.systems[plan.look.sys]; if (galaxyOf(s) !== galaxyOf(g.systems[u.system])) u.viewGalaxy(galaxyOf(s)); else if (u.scale !== "galaxy") u.goTo("galaxy"); const v = get(); v.selectSystem(s.id); v.focusPoint(zoomFrame.x + zoomFrame.galaxyScale * (s.x - g.systems[v.system].x), zoomFrame.z + zoomFrame.galaxyScale * (s.y - g.systems[v.system].y), false); } }
+  },
+  exec(c) {
     const before = get().game, next = structuredClone(before), err = applyCommand(next, c);
-    if (err) { get().say(err); sfx("error"); return false; }
+    if (err) return err;
     const patch: Partial<Store> = { game: next };
     if (c.type === "endTurn") { sfx("turn"); if (next.stats.launchTurn === before.turn && next.stats.launchTurn !== before.stats.launchTurn) { patch.launchFx = ++counter; sfx("launch"); } void get().save("autosave", next); }
     else sfx(c.type === "setResearch" || c.type === "queueDistrict" || c.type === "queueShip" ? "confirm" : "click");
     if (next.event && !before.event) sfx("alert");
     patch.selectedShips = get().selectedShips.filter(id => next.ships.some(s => s.id === id && s.civ === 0));
     if (get().scale === "surface" && next.worlds[get().world]?.owner !== 0) { patch.scale = "system"; patch.selectedTile = null; patch.placing = null; patch.fade = ++counter; }
-    set(patch); return true;
+    set(patch); return null;
   },
   goTo(scale, id) {
     const st = get(), g = st.game; let world = st.world, system = st.system;
@@ -85,6 +129,16 @@ export const useGame = create<Store>((set, get) => ({
     sfx("whoosh"); set({ scale, world, system, altitudeGoal, fade: ++counter, // a jump to a place uses that place, not whatever the cursor last pointed at on the way
       ...(scale === "surface" ? { focusBody: g.worlds[world].body, focusSystem: system } : scale === "system" ? { focusSystem: system } : {}), selectedTile: null, hoverTile: null, placing: null, moveMode: false, selectedBody: scale === "system" ? st.selectedBody : null, selectedSystem: scale === "galaxy" ? system : st.selectedSystem });
     if (scale === "surface") { const cap = g.worlds[world].settlements[0]; if (cap) get().focusTile(cap.tile, false); }
+  },
+  viewGalaxy(id) {
+    const st = get(), g = st.game; if (galaxyOf(g.systems[st.system]) === id && st.scale === "galaxy") return;
+    const there = g.systems.filter(s => galaxyOf(s) === id && s.seen);
+    if (!there.length) { st.say(`Nothing in ${galaxyName(g, id)} has been found yet. Chart the star with the rift that leads there.`); return; }
+    // where your ships or systems are, else the first star you have charted, else the far end of the rift
+    const anchor = (id === 0 ? g.systems[0] : null) ?? there.find(s => s.owner === 0) ?? there.find(s => g.ships.some(x => x.civ === 0 && x.sys === s.id)) ?? there.find(s => s.explored) ?? there[0];
+    const cap = zoomCeiling(explorationReach(g));
+    sfx("whoosh"); set({ scale: "galaxy", system: anchor.id, focusSystem: anchor.id, focusBody: null, selectedSystem: anchor.id, selectedBody: null, selectedTile: null, placing: null, moveMode: st.moveMode, altitude: Math.min(ALTITUDE_JUMP.galaxy, cap), altitudeGoal: null, fade: ++counter });
+    get().focusPoint(zoomFrame.x, zoomFrame.z, false);
   },
   select: tile => set({ selectedTile: tile }),
   setHover: tile => { if (get().hoverTile !== tile) set({ hoverTile: tile }); },

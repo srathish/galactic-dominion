@@ -119,7 +119,7 @@ export function battle(g: GameState, sys: number, a: number, b: number, log?: Ba
   const beaten = beatenSide(A, B);
   if (beaten) { const loser = beaten === "a" ? a : b, winner = beaten === "a" ? b : a; report.winner = winner;
     const prizes = capturedUnits(beaten === "a" ? A : B).map(u => u.ship!).filter(sh => g.ships.includes(sh));
-    for (const sh of prizes) { sh.civ = winner; sh.auto = false; sh.route = []; sh.transit = false; sh.destBody = null; sh.settle = false; sh.xp = 0; }
+    for (const sh of prizes) { sh.civ = winner; sh.auto = false; sh.campaign = null; sh.next = null; sh.route = []; sh.transit = false; sh.destBody = null; sh.settle = false; sh.xp = 0; }
     if (prizes.length) { report.captured = prizes.length; if (winner === 0) note(g, `You captured ${prizes.length} ${g.civs[loser].name} ship${prizes.length === 1 ? "" : "s"} at ${g.systems[sys].name}.`, "good"); else if (loser === 0) note(g, `${g.civs[winner].name} captured ${prizes.length} of your ships at ${g.systems[sys].name}.`, "warn"); } }
   g.battles.unshift(report); if (g.battles.length > 12) g.battles.length = 12;
   if (a === 0 || b === 0) { const foe = g.civs[a === 0 ? b : a], lost = a === 0 ? report.aLost : report.bLost, killed = a === 0 ? report.bLost : report.aLost; contact(g, foe.id, "Battle");
@@ -140,10 +140,16 @@ export function repairShips(g: GameState) {
 export function resolveCombat(g: GameState) {
   for (const s of g.systems) {
     const civs = [...new Set(g.ships.filter(x => x.sys === s.id && !x.transit).map(x => x.civ))]; if (s.owner !== null && !civs.includes(s.owner)) civs.push(s.owner);
-    for (let i = 0; i < civs.length; i++) for (let j = i + 1; j < civs.length; j++) if (hostile(g, civs[i], civs[j])) battle(g, s.id, civs[i], civs[j]);
+    // Stations are rebuilt at full strength each turn, so the siege check cannot ask for them again: an owner beaten in
+    // this turn's battle has lost every station (beatenSide never names a side whose stations still stand).
+    let stationsDown = false;
+    for (let i = 0; i < civs.length; i++) for (let j = i + 1; j < civs.length; j++) if (hostile(g, civs[i], civs[j])) {
+      const r = battle(g, s.id, civs[i], civs[j]);
+      if (r && r.winner !== null && s.owner !== null && r.winner !== s.owner && (r.a === s.owner || r.b === s.owner)) stationsDown = true;
+    }
     if (s.owner === null) continue;
     const armed = (c: number) => g.ships.some(x => x.civ === c && x.sys === s.id && !x.transit && shipStats(g, x).atk > 0);
-    const defended = (c: number) => armed(c) || side(g, c, s.id).some(u => u.hp > 0 && u.ship === null);
+    const defended = (c: number) => armed(c) || (!stationsDown && side(g, c, s.id).some(u => u.hp > 0 && u.ship === null));
     const invader = [...new Set(g.ships.filter(x => x.sys === s.id && !x.transit).map(x => x.civ))].find(c => hostile(g, c, s.owner!) && armed(c));
     if (invader === undefined || defended(s.owner)) { s.siege = 0; s.siegeBy = null; continue; }
     s.siege = s.siegeBy === invader ? s.siege + 1 : 1; s.siegeBy = invader;

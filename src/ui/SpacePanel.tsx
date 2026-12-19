@@ -1,6 +1,7 @@
 import { useGame } from "../state/store";
 import { BODY, DISCOVERIES, HULLS, MEGAS, STAR } from "../data/space";
-import { awaitingDeparture, megaPrice, canColonize, colonyCapacity, designOf, findRoute, megaAllowed, shipStats, sysDist, knows } from "../engine/space/space";
+import { awaitingDeparture, megaPrice, canColonize, colonyCapacity, designOf, findRoute, megaAllowed, shipStats, sysDist, knows, galaxyName } from "../engine/space/space";
+import { galaxyOf } from "../engine/types";
 import type { GameState, Ship } from "../engine/types";
 import { Dot } from "./common";
 import { RANK_NAMES } from "../data/combat";
@@ -46,9 +47,10 @@ export function SpacePanel({ game }: { game: GameState }) {
     return (
       <section className="panel select">
         <h2>Star system</h2><h3>{sys.name}</h3>
-        <dl className="kv"><dt>Star</dt><dd>{star.name}</dd><dt>Distance from Sol</dt><dd>{d.toFixed(0)} light-years</dd><dt>Owner</dt><dd>{owner ? <><Dot color={owner.color} />{owner.name}</> : "Unclaimed"}</dd>
+        <dl className="kv"><dt>Star</dt><dd>{star.name}</dd>{galaxyOf(sys) === 0 ? <><dt>Distance from Sol</dt><dd>{d.toFixed(0)} light-years</dd></> : <><dt>Galaxy</dt><dd>{galaxyName(game, galaxyOf(sys))}</dd></>}<dt>Owner</dt><dd>{owner ? <><Dot color={owner.color} />{owner.name}</> : "Unclaimed"}</dd>
           <dt>Status</dt><dd>{sys.explored ? `Explored, ${sys.bodies.length} worlds` : "Seen from afar"}</dd>
           {sys.wormhole !== null && sys.wormholeKnown && <><dt>Wormhole to</dt><dd>{game.systems[sys.wormhole].name}{knows(game, "wormholeStabilization") ? "" : " (unstable)"}</dd></>}
+          {sys.rift != null && (sys.explored || game.systems[sys.rift].explored) && <><dt>Rift to</dt><dd><button className="link" onClick={() => useGame.getState().viewGalaxy(galaxyOf(game.systems[sys.rift!]))}>{game.systems[sys.rift].name}, {galaxyName(game, galaxyOf(game.systems[sys.rift]))}</button></dd></>}
           {sys.gate && <><dt>Gate</dt><dd>Wormhole gate</dd></>}{sys.siege > 0 && <><dt>Siege</dt><dd className="neg">{sys.siege} turns, by {game.civs[sys.siegeBy ?? 0]?.name}</dd></>}
         </dl>
         {!sys.explored && <p className="muted">Send a probe or any ship to chart its worlds and investigate anything unusual.</p>}

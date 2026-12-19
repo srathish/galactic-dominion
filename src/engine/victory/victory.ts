@@ -1,6 +1,7 @@
 import type { Economy } from "../economy/economy";
 import { knows, note } from "../space/space";
 import type { GameState } from "../types";
+import { galaxyOf } from "../types";
 
 /** A winning Council vote before this turn does not elect you. Diplomatic victory was arriving on the first ballot, around the time the Council formed. */
 export const DIPLOMATIC_MIN_TURN = 300;
@@ -18,14 +19,16 @@ export const VICTORIES: Record<string, { name: string; how: string }> = {
   survival: { name: "Survival", how: "Defeat the Voidborn incursion." }
 };
 /** Culture needed for a Cultural victory. */
-export const cultureGoal = (g: GameState) => 40000 + 10000 * g.civs.filter(c => !c.human && c.alive && c.key !== "voidborn").length;
+/** The rivals that count toward victories: the major civilizations of the home galaxy. Other galaxies are a later frontier, not a condition. */
+export const homeRivals = (g: GameState) => g.civs.filter(c => !c.human && !c.dormant && c.key !== "voidborn" && galaxyOf(g.systems[c.home]) === 0);
+export const cultureGoal = (g: GameState) => 40000 + 10000 * g.civs.filter(c => !c.human && c.alive && c.key !== "voidborn" && galaxyOf(g.systems[c.home]) === 0).length;
 /** Checks every victory condition. Play continues after any of them. */
 export function checkVictories(g: GameState, eco: Economy) {
   const win = (id: string) => { if (!g.victories.includes(id)) { g.victories.push(id); g.stats["victory:" + id] = g.turn; note(g, `${VICTORIES[id].name} victory achieved. You may keep playing.`, "good"); } };
-  const rivals = g.civs.filter(c => !c.human && !c.dormant && c.key !== "voidborn");
+  const rivals = homeRivals(g);
   if (rivals.length && rivals.some(c => c.contact) && rivals.every(c => !c.alive || c.status === "vassal")) win("domination");
   if (knows(g, "unifiedTheory")) win("scientific");
-  const others = g.civs.reduce((a, c) => a + (!c.human && c.alive ? c.economy : 0), 0);
+  const others = g.civs.reduce((a, c) => a + (!c.human && c.alive && galaxyOf(g.systems[c.home]) === 0 ? c.economy : 0), 0);
   g.econLead = knows(g, "galacticMarkets") && eco.net.credits > others ? g.econLead + 1 : 0; if (g.econLead >= 30) win("economic");
   if (g.council.leader === 0 && g.turn >= DIPLOMATIC_MIN_TURN) win("diplomatic");
   if (g.stock.culture >= cultureGoal(g)) win("cultural");

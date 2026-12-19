@@ -1,8 +1,10 @@
-import { GOVERNMENTS } from "../../data/space";
-import { AI_CLASSES, contact, fleetPower, knows, note, orderMove, roll, spawnShip, sysDist } from "../space/space";
+import { BODY, GOVERNMENTS } from "../../data/space";
+import { TECHS } from "../../data/technologies";
+import { AI_CLASSES, contact, fleetPower, galaxyName, knows, note, orderMove, roll, spawnShip, sysDist } from "../space/space";
 import { hostile } from "../combat/combat";
 import { COUNCIL_MAJORITY, DIPLOMATIC_MIN_TURN } from "../victory/victory";
 import type { Civ, GameState } from "../types";
+import { galaxyOf } from "../types";
 
 export const civPower = (g: GameState, c: Civ) => fleetPower(g, c.id) + c.economy * 0.3;
 export const playerPower = (g: GameState) => fleetPower(g, 0) + 40;
@@ -82,6 +84,34 @@ export function diplomacyAction(g: GameState, civId: number, action: string): st
   return "Unknown action.";
 }
 
+/** The technology level a computer civilization needs before it can use a research of this tier: 0.9 for tier 2, 1.2 for tier 3.
+ *  Rivals have a level, not a research tree, so this stands in for "has researched it". */
+export const techLevelForTier = (tier: number) => 0.3 + 0.3 * tier;
+/** Whether a computer civilization's technology lets it settle this body: the same research the player would need
+ *  (pressurized habitats for barren worlds, orbital stations for outposts on gas giants and belts, and so on). */
+export function civCanSettle(c: Civ, type: keyof typeof BODY): boolean {
+  const req = BODY[type].colonize ?? "orbitalStations";
+  return c.tech >= techLevelForTier(req ? TECHS[req]?.tier ?? 0 : 0);
+}
+/** Chance each turn that a computer civilization settles one more body: 3% per technology level. */
+/** Chance each turn of settling one more body: set by technology, and by size, so an empire of many systems fills them as fast as a small one. */
+export const settleChance = (c: Civ, systems = 3) => 0.04 * c.tech * Math.max(1, systems / 3);
+/** Computer civilizations settle the bodies in systems they own, nearest their home first, as fast as their technology allows.
+ *  Settling marks the body as theirs (an outpost on gas giants and belts); it comes with the system if it is conquered. */
+function settleTurn(g: GameState, c: Civ, mine: GameState["systems"]) {
+  if (roll(g, c.id, 41) < settleChance(c, mine.length)) settleOne(g, c, mine);
+}
+/** Settles the next body a civilization can reach and use. Returns false when nothing is left for it. */
+export function settleOne(g: GameState, c: Civ, mine: GameState["systems"], quiet = false): boolean {
+  const home = g.systems[c.home];
+  for (const s of [...mine].sort((a, b) => sysDist(a, home) - sysDist(b, home) || a.id - b.id)) {
+    const b = s.bodies.map(i => g.bodies[i]).find(x => x.owner === null && civCanSettle(c, x.type)); if (!b) continue;
+    b.owner = c.id; if (BODY[b.type].colonize === null) b.outpost = true;
+    if (!quiet && c.contact && s.seen) note(g, `${c.name} ${b.outpost ? "built an outpost at" : "settled"} ${b.name}.`);
+    return true;
+  }
+  return false;
+}
 /** Everything the computer civilizations do in a turn: grow, expand, build, feel, fight. */
 export function civTurn(g: GameState) {
   const pp = playerPower(g);
@@ -91,6 +121,8 @@ export function civTurn(g: GameState) {
     if (!c.dormant) { c.economy *= 1.004 + c.expand * 0.003 + c.trade * 0.002; c.tech = Math.min(3.2, c.tech + 0.0008 + c.sci * 0.0012); }
     // expansion along the lanes
     if (!c.dormant && mine.length < Math.ceil(g.systems.length / (g.civs.filter(x => !x.human && x.alive).length + 2)) && roll(g, c.id, 11) < 0.012 + c.expand * 0.028) { const cand = [...new Set(mine.flatMap(s => s.lanes))].map(i => g.systems[i]).filter(s => s.owner === null && s.id !== 0 && !s.bodies.some(b => g.bodies[b].owner === 0) && (g.turn > 240 || sysDist(s, g.systems[0]) > 38)).sort((a, b) => sysDist(a, g.systems[c.home]) - sysDist(b, g.systems[c.home]))[0]; if (cand) { cand.owner = c.id; if (cand.seen && c.contact) note(g, `${c.name} claimed ${cand.name}.`); } }
+    // an ancient empire settled everything it holds long ago
+    if (c.dormant) { while (settleOne(g, c, mine, true)); } else if (!crisis) settleTurn(g, c, mine);
     // shipbuilding
     const ships = g.ships.filter(s => s.civ === c.id), cap = crisis ? 40 : Math.round(2 + mine.length * (0.6 + c.aggr) + (c.dormant ? 8 : 0));
     if (ships.length < cap && g.turn % Math.max(2, Math.round(7 - c.aggr * 4)) === c.id % 2) spawnShip(g, c.id, "ai:" + AI_CLASSES[Math.max(0, Math.min(AI_CLASSES.length - 1, Math.floor((c.tech - 0.6) * 3.2)))], c.home, null);
@@ -141,11 +173,11 @@ export function councilTurn(g: GameState) {
 export function crisisTurn(g: GameState, speed: number) {
   const at = Math.round(280 * speed);
   if (!g.crisis.active && !g.crisis.defeated && g.turn >= at) {
-    const far = (a: { x: number; y: number }) => Math.hypot(a.x - g.systems[0].x, a.y - g.systems[0].y), rim = g.systems.filter(s => s.owner !== 0 && s.id !== 0 && !g.civs.some(c => c.home === s.id)).sort((a, b) => (a.owner === null ? 0 : 1) - (b.owner === null ? 0 : 1) || far(b) - far(a) || a.id - b.id)[0]; if (!rim) return;
+    const far = (a: GameState["systems"][number]) => sysDist(a, g.systems[0]), rim = g.systems.filter(s => s.owner !== 0 && s.id !== 0 && !g.civs.some(c => c.home === s.id)).sort((a, b) => (a.owner === null ? 0 : 1) - (b.owner === null ? 0 : 1) || far(b) - far(a) || a.id - b.id)[0]; if (!rim) return;
     const id = g.civs.length; g.civs.push({ id, key: "voidborn", name: "The Voidborn", color: "#ff3df2", human: false, alive: true, dormant: false, aggr: 1, sci: 0, trade: 0, expand: 0, home: rim.id, tech: 1.7, economy: 200, contact: true, trust: -100, status: "war", treaties: { trade: false, research: false, nap: false, borders: false }, warSince: g.turn, wars: g.civs.filter(c => !c.human).map(c => c.id), grievance: 0 });
     for (const c of g.civs) if (!c.human && c.id !== id && !c.wars.includes(id)) c.wars.push(id);
     rim.owner = id; rim.seen = true; for (let i = 0; i < 6; i++) spawnShip(g, id, "ai:cruiser", rim.id, null);
-    g.crisis.active = true; g.crisis.civ = id; note(g, `A rift has opened at ${rim.name}. The Voidborn are pouring through and are at war with everyone.`, "warn");
+    g.crisis.active = true; g.crisis.civ = id; note(g, `A rift has opened at ${rim.name}${galaxyOf(rim) !== 0 ? " in " + galaxyName(g, galaxyOf(rim)) : ""}. The Voidborn are pouring through and are at war with everyone.`, "warn");
   }
   if (g.crisis.active && g.crisis.civ !== null && !g.civs[g.crisis.civ].alive) { g.crisis.active = false; g.crisis.defeated = true; note(g, "The rift has collapsed. The Voidborn incursion is over.", "good"); }
 }

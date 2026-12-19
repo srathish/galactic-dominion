@@ -69,7 +69,7 @@ export function completeQueueItem(g: GameState, w: World, s: Settlement): void {
     else { g.stock.minerals += 40; note(g, `The settlers from ${s.name} found no suitable site left on ${body.name} and returned.`, "warn"); }
   } else {
     const body = g.bodies[w.body];
-    spawnShip(g, 0, item.design!, body.system, body.id);
+    const built = spawnShip(g, 0, item.design!, body.system, body.id); if (item.auto) built.auto = true;
     const port = w.tiles.find(t => t.owner === s.id && t.district === "aerospace");
     g.stats.firstLaunch ??= g.turn; g.stats.launchTurn = g.turn; g.stats.launchWorld = w.id; g.stats.launchTile = port ? port.id : s.tile;
     note(g, `${item.label} launched from ${s.name}.`, "good");

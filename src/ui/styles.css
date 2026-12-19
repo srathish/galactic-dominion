@@ -254,3 +254,17 @@ select option{background:#0d1422;color:#e6ebf5}
 .outlook{display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.03)}.forecast{font:600 15px var(--cond);letter-spacing:.06em;text-transform:uppercase}
 .outlook .sides{display:grid;grid-template-columns:1fr 1fr;gap:8px}.outlook .sides div{display:grid;gap:1px;font-size:12px}.outlook .sides b{font-size:13px}.outlook p{margin:0;font-size:12px}
 .attack-box{display:grid;gap:6px;margin:8px 0;padding:10px;border:1px solid rgba(255,139,139,.35);border-radius:10px;background:rgba(255,139,139,.04)}.attack-box h4{margin:0}.attack-box p{margin:0}
+
+/* orders by text */
+.chat{position:absolute;left:392px;right:calc(min(560px,100% - 20px) + 20px);bottom:10px;z-index:5;min-width:260px;max-width:620px;display:grid;gap:6px}
+.chat-bar{display:flex;gap:6px;background:var(--glass);border:1px solid var(--line);border-radius:10px;padding:6px;backdrop-filter:blur(10px)}
+.chat.open .chat-bar{border-color:var(--gold)}
+.chat-bar input{flex:1;min-width:0;background:rgba(0,0,0,.25);border:1px solid var(--line);border-radius:7px;padding:6px 10px;color:var(--text);font:inherit}
+.chat-bar input::placeholder{color:var(--muted)}
+.chat-log{max-height:min(280px,36vh);overflow-y:auto;background:var(--glass);border:1px solid var(--line);border-radius:10px;padding:8px 12px;backdrop-filter:blur(10px)}
+.chat-line{margin:5px 0;line-height:1.35}.chat-line.from-you{color:var(--gold2)}.chat-line.from-game{color:var(--text)}.chat-line.bad{color:var(--bad)}
+.chat-hint p{margin:2px 0;color:var(--muted)}.chat-hint ul{margin:4px 0;padding-left:18px}
+button.link{background:none;border:0;padding:0;color:var(--blue);cursor:pointer;font:inherit;text-decoration:underline;text-align:left}
+.city-label.galaxy{background:linear-gradient(180deg,rgba(70,60,120,.95),rgba(36,30,76,.95))}
+@media(max-width:1250px){.chat{left:392px;right:10px;bottom:150px}}
+@media(max-width:860px){.chat{left:8px;right:8px;max-width:none;bottom:calc(34% + 150px)}}

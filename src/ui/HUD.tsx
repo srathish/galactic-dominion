@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { LoadingScreen, TitleScreen } from "./Menus";
 import { DragPreview, WarPrompt } from "./Orders";
 import { ShipsDrawer } from "./ShipsDrawer";
+import { Chat } from "./Chat";
 import { buttonTip, districtTip, shipTip, tileTip } from "../rendering/tips";
 import { idleColonyShips } from "./ColonyFleet";
 import { useGame, type Layer, type Panel } from "../state/store";
@@ -12,6 +13,7 @@ import { bestDistrictTile } from "../engine/generation/world";
 import { MAX_QUEUE, MARKET_RATE, rushCost, SETTLER, settlerBlocked, tileBuyer, tilePrice } from "../engine/commands/commands";
 import { governorPick } from "../engine/ai/governor";
 import { canGoInterstellar, knows } from "../engine/space/space";
+import { galaxyOf } from "../engine/types";
 import { EVENT_BY_ID } from "../engine/events/events";
 import { VICTORIES } from "../engine/victory/victory";
 import { DISTRICTS, DISTRICT_ORDER } from "../data/districts";
@@ -61,9 +63,13 @@ function SideMenu({ game }: { game: GameState }) {
 }
 function ScaleBar({ game }: { game: GameState }) {
   const scale = useGame(s => s.scale), world = useGame(s => s.world), system = useGame(s => s.system), goTo = useGame(s => s.goTo), mine = game.worlds.filter(w => w.owner === 0);
+  // galaxies you have found something in; the list only appears once there is more than one
+  const here = galaxyOf(game.systems[system]), known = (game.galaxies ?? []).filter(x => x.id === 0 || x.id === here || game.systems.some(s => s.seen && galaxyOf(s) === x.id));
   return (
     <nav className="scalebar" aria-label="Map scale">
-      <button className={"chip" + (scale === "galaxy" ? " on" : "")} onClick={() => goTo("galaxy")}>Galaxy</button><span aria-hidden="true">›</span>
+      {known.length > 1
+        ? <select className={"chip" + (scale === "galaxy" ? " on" : "")} value={here} onChange={e => useGame.getState().viewGalaxy(Number(e.target.value))} onClick={() => { if (scale !== "galaxy") goTo("galaxy"); }} aria-label="Choose a galaxy">{known.map(x => <option key={x.id} value={x.id}>{x.name} galaxy</option>)}</select>
+        : <button className={"chip" + (scale === "galaxy" ? " on" : "")} onClick={() => goTo("galaxy")}>Galaxy</button>}<span aria-hidden="true">›</span>
       <button className={"chip" + (scale === "system" ? " on" : "")} onClick={() => goTo("system", system)}>{game.systems[system].name} system</button><span aria-hidden="true">›</span>
       {mine.length > 1
         ? <select id="world-pick" className={"chip" + (scale === "surface" ? " on" : "")} value={scale === "surface" ? world : -1} onChange={e => goTo("surface", Number(e.target.value))} aria-label="Visit a world"><option value={-1} disabled>Surface…</option>{mine.map(w => <option key={w.id} value={w.id}>{game.bodies[w.body].name}</option>)}</select>
@@ -159,9 +165,9 @@ function Minimap({ game }: { game: GameState }) {
       for (const s of w.settlements) { const t = w.tiles[s.tile], [x, y] = minimapTileOrigin(t.col, t.row, S); ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(x + S / 2, y + S * 0.435, 3, 0, 7); ctx.fill(); }
       if (sel !== null && w.tiles[sel]) { const t = w.tiles[sel], [x, y] = minimapTileOrigin(t.col, t.row, S); ctx.strokeStyle = "#ffd978"; ctx.lineWidth = 1.5; ctx.strokeRect(x - 1, y - 1, S + 2, S * 0.87 + 2); }
     } else {
-      const X = (x: number) => 102 + x * 0.95, Y = (y: number) => 64 + y * 0.6;
-      for (const s of game.systems) { if (!s.seen) continue; ctx.fillStyle = s.owner !== null ? game.civs[s.owner]?.color ?? "#fff" : s.explored ? "#cfe0ff" : "#56688a"; ctx.fillRect(X(s.x) - 1.5, Y(s.y) - 1.5, 3, 3); }
-      const cur = game.systems[selSys ?? system]; ctx.strokeStyle = "#ffd978"; ctx.lineWidth = 1.5; ctx.strokeRect(X(cur.x) - 5, Y(cur.y) - 5, 10, 10);
+      const X = (x: number) => 102 + x * 0.95, Y = (y: number) => 64 + y * 0.6, gal = galaxyOf(game.systems[system]);
+      for (const s of game.systems) { if (!s.seen || galaxyOf(s) !== gal) continue; ctx.fillStyle = s.owner !== null ? game.civs[s.owner]?.color ?? "#fff" : s.explored ? "#cfe0ff" : "#56688a"; ctx.fillRect(X(s.x) - 1.5, Y(s.y) - 1.5, 3, 3); }
+      const cur0 = game.systems[selSys ?? system], cur = galaxyOf(cur0) === gal ? cur0 : game.systems[system]; ctx.strokeStyle = "#ffd978"; ctx.lineWidth = 1.5; ctx.strokeRect(X(cur.x) - 5, Y(cur.y) - 5, 10, 10);
     }
   }, [game, sel, scale, worldId, selSys, system]); // eslint-disable-line react-hooks/exhaustive-deps
   const jump = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -169,7 +175,7 @@ function Minimap({ game }: { game: GameState }) {
     if (scale === "surface") st.focusTile(minimapPick(px, py, S, w.cols, w.rows));
     else {
       const x = (px - 102) / 0.95, y = (py - 64) / 0.6;
-      const nearest = game.systems.filter(s => s.seen).sort((a, b) => (a.x - x) ** 2 + (a.y - y) ** 2 - ((b.x - x) ** 2 + (b.y - y) ** 2))[0];
+      const gal = galaxyOf(game.systems[system]), nearest = game.systems.filter(s => s.seen && galaxyOf(s) === gal).sort((a, b) => (a.x - x) ** 2 + (a.y - y) ** 2 - ((b.x - x) ** 2 + (b.y - y) ** 2))[0];
       if (scale === "system" && nearest && Math.hypot(nearest.x - x, nearest.y - y) < 8) { if (nearest.explored) st.goTo("system", nearest.id); else st.say("Send a ship there first to chart that system."); }
       else st.focusPoint(zoomFrame.x + zoomFrame.galaxyScale * (x - zoomFrame.systemX), zoomFrame.z + zoomFrame.galaxyScale * (y - zoomFrame.systemZ));
     }
@@ -255,7 +261,8 @@ function Labels({ game }: { game: GameState }) {
     <div className="labels" id="labels">
       {scale === "surface" && game.worlds[world].settlements.map(s => <button key={s.id} data-key={`c${world}:${s.id}`} className="city-label" onClick={() => { st.select(s.tile); st.focusTile(s.tile, true); }}>{s.capital && <span className="star">★</span>}<b>{s.name}</b><span>{s.population.toFixed(1)}M</span></button>)}
       {scale === "system" && game.systems[system].bodies.map(i => game.bodies[i]).filter(b => b.type !== "belt").map(b => { const n = game.ships.filter(x => x.civ === 0 && x.body === b.id && !x.transit).length; return <button key={b.id} data-key={"b" + b.id} className={"city-label small" + (b.surveyed ? "" : " dim")} onClick={() => { const u = useGame.getState(); if (u.moveMode && u.selectedShips.length) { if (u.dispatch({ type: "moveShips", ships: u.selectedShips, sys: system, body: b.id })) { u.setMoveMode(false); u.say(`Course set for ${b.name}.`); } } else u.selectBody(b.id); }}>{b.owner !== null && <Dot color={game.civs[b.owner]?.color ?? "#fff"} />}<b>{b.name}</b>{n > 0 && <span className="plate-ships" role="link" title="Select these ships" onClick={e => { e.stopPropagation(); const u = useGame.getState(); u.selectBody(b.id); u.selectShips(game.ships.filter(x => x.civ === 0 && x.body === b.id && !x.transit).map(x => x.id)); }}>{n} ship{n === 1 ? "" : "s"}</span>}</button>; })}
-      {scale === "galaxy" && game.systems.filter(s => s.seen && (s.explored || s.owner !== null || s.id === selSys)).map(s => <button key={s.id} data-key={"s" + s.id} className="city-label small" onClick={() => { const u = useGame.getState(); if (u.moveMode && u.selectedShips.length) { if (u.dispatch({ type: "moveShips", ships: u.selectedShips, sys: s.id, body: null })) { u.setMoveMode(false); u.say(`Course set for ${s.name}.`); } } else u.selectSystem(s.id); }}>{s.owner !== null && <Dot color={game.civs[s.owner]?.color ?? "#fff"} />}<b>{s.name}</b></button>)}
+      {scale === "galaxy" && (game.galaxies ?? []).filter(x => x.id !== galaxyOf(game.systems[system])).map(x => <button key={"g" + x.id} data-key={"g" + x.id} className="city-label small galaxy" onClick={() => useGame.getState().viewGalaxy(x.id)}><b>{x.name}</b><span>galaxy</span></button>)}
+      {scale === "galaxy" && game.systems.filter(s => s.seen && galaxyOf(s) === galaxyOf(game.systems[system]) && (s.explored || s.owner !== null || s.id === selSys)).map(s => <button key={s.id} data-key={"s" + s.id} className="city-label small" onClick={() => { const u = useGame.getState(); if (u.moveMode && u.selectedShips.length) { if (u.dispatch({ type: "moveShips", ships: u.selectedShips, sys: s.id, body: null })) { u.setMoveMode(false); u.say(`Course set for ${s.name}.`); } } else u.selectSystem(s.id); }}>{s.owner !== null && <Dot color={game.civs[s.owner]?.color ?? "#fff"} />}<b>{s.name}</b></button>)}
     </div>
   );
 }
@@ -283,6 +290,7 @@ export function HUD() {
       else if (e.key.toLowerCase() === "r" && !e.metaKey && !e.ctrlKey) st.setPanel("research");
       else if (e.key.toLowerCase() === "g" && !e.metaKey && !e.ctrlKey) st.goTo("galaxy");
       else if (e.key.toLowerCase() === "f" && !e.metaKey && !e.ctrlKey) st.setPanel("ships");
+      else if ((e.key.toLowerCase() === "t" || e.key === "/") && !e.metaKey && !e.ctrlKey) { e.preventDefault(); st.setChatOpen(true); (document.querySelector(".chat input") as HTMLInputElement | null)?.focus(); }
     };
     addEventListener("keydown", onKey); return () => removeEventListener("keydown", onKey);
   }, []);
@@ -294,7 +302,7 @@ export function HUD() {
       <div className="fade" key={"f" + fade} /><Labels game={game} /><HoverTip />
       <TopBar game={game} /><SideMenu game={game} /><ScaleBar game={game} />
       {scale === "surface" ? <SurfacePanel game={game} /> : <SpacePanel game={game} />}
-      <TurnDock game={game} /><Panels game={game} /><ShipsDrawer game={game} /><EventModal game={game} /><VictoryModal game={game} />
+      <TurnDock game={game} /><Panels game={game} /><ShipsDrawer game={game} /><Chat /><EventModal game={game} /><VictoryModal game={game} />
       {moveMode && <div className="banner" role="status">Choose a destination: click a {scale === "galaxy" ? "star" : "world, or zoom out and click another star"}. Escape cancels.</div>}
       {launch > 0 && game.stats.launchTurn === game.turn - 1 && game.stats.firstLaunch === game.stats.launchTurn && <div className="banner gold" key={"l" + launch} role="status">Liftoff. Humanity's first mission from the new spaceport is on its way.</div>}
       {toast && <div className="toast" key={toast.n} role="status">{toast.text}</div>}<DragPreview /><WarPrompt /><LoadingScreen />

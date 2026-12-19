@@ -1,5 +1,6 @@
 import { makeEarth } from "../generation/world";
 import { generateGalaxy, type GalaxyShape } from "../generation/galaxy";
+import { ensureGalaxies } from "../generation/galaxies";
 import { computeEconomy, syncPopulation } from "../economy/economy";
 import { applyCommand } from "../commands/commands";
 import { ensureDefaultDesigns, updateSensors } from "../space/space";
@@ -15,6 +16,7 @@ export function newGame(seed: number, opts: GameOptions = {}): GameState {
     council: { formed: false, nextVote: 0, leader: null, proposal: null }, crisis: { warned: false, active: false, defeated: false, civ: null },
     battles: [], discoveries: [], victories: [], defeated: false, econLead: 0, notes: [], log: [], stats: {}, uid: 1 };
   g.worlds[0].body = g.bodies.find(b => b.world === 0)!.id;
+  ensureGalaxies(g);
   const eco = computeEconomy(g); g.baseEnergy = eco.energyProduced; g.income = eco.net; g.stability = eco.stabilityTarget; syncPopulation(g); ensureDefaultDesigns(g); updateSensors(g);
   g.notes.push({ turn: 1, text: "2026. Humanity has unified under one planetary government. Choose what to research first.", kind: "info" });
   return g;

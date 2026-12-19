@@ -5,12 +5,19 @@ import { COMBAT_RULES, DEFENSE_BONUS, HULL_STRENGTH, WEAPON_BONUS, rankOf } from
 import { addSettlement, makeSurface } from "../generation/world";
 import { empireMods } from "../economy/economy";
 import type { Body, GameState, Hop, Note, Ship, ShipDesign, StarSystem, WorldKind } from "../types";
+import { galaxyOf } from "../types";
 
 export function note(g: GameState, text: string, kind: Note["kind"] = "info") { g.notes.unshift({ turn: g.turn, text, kind }); if (g.notes.length > 60) g.notes.length = 60; }
 /** Deterministic roll in 0..1 that depends on the turn and a salt, so replays match. */
 export const roll = (g: GameState, a: number, b: number) => hash2(g.turn * 131 + a, b, g.seed);
 export const knows = (g: GameState, tech: string) => g.research.known.includes(tech);
-export const sysDist = (a: StarSystem, b: StarSystem) => Math.hypot(a.x - b.x, a.y - b.y);
+/** Added to the distance between stars in different galaxies, so nothing that works by range ever reaches across. */
+export const INTERGALACTIC = 1e6;
+/** The most your sensors reach, in light-years, in a galaxy that is not your own. */
+export const FOREIGN_SENSOR_RANGE = 45;
+/** Turns a rift crossing takes: the player's ships, and everyone else's. */
+export const RIFT_TURNS = { player: 3, rival: 4 };
+export const sysDist = (a: StarSystem, b: StarSystem) => Math.hypot(a.x - b.x, a.y - b.y) + (galaxyOf(a) !== galaxyOf(b) ? INTERGALACTIC : 0);
 
 /** Turns to fly between two bodies in one star system. */
 export const inSystemTurns = (g: GameState) => (knows(g, "ionPropulsion") ? 1 : 2);
@@ -20,13 +27,16 @@ export const canGoInterstellar = (g: GameState) => ["generationShips", "hyperspa
 /** Every way a civilization's ships can leave a system this turn, with travel time. */
 export function travelEdges(g: GameState, civ: number, from: number): Hop[] {
   const s = g.systems[from], out: Hop[] = [];
-  if (civ !== 0) { for (const l of s.lanes) out.push({ sys: l, turns: 2, via: "hyperspace" }); if (s.wormhole !== null && g.civs[civ].key === "orinth") out.push({ sys: s.wormhole, turns: 1, via: "wormhole" }); return out; }
+  if (civ !== 0) { for (const l of s.lanes) out.push({ sys: l, turns: 2, via: "hyperspace" }); if (s.wormhole !== null && g.civs[civ].key === "orinth") out.push({ sys: s.wormhole, turns: 1, via: "wormhole" }); if (s.rift != null) out.push({ sys: s.rift, turns: RIFT_TURNS.rival, via: "rift" }); return out; }
+  // a rift to another galaxy can be flown once the star it opens in has been charted
+  if (s.rift != null && s.explored) out.push({ sys: s.rift, turns: RIFT_TURNS.player, via: "rift" });
   if (knows(g, "hyperspace")) for (const l of s.lanes) out.push({ sys: l, turns: 1, via: "hyperspace" });
   const warp = knows(g, "warpDrive"), boost = knows(g, "antimatterPropulsion") ? 1.6 : 1, slow = knows(g, "generationShips");
   if (warp || slow) {
     // every star can always reach its three nearest neighbours, so no drive can leave you stranded
-    const third = g.systems.filter(t => t.id !== from).map(t => sysDist(s, t)).sort((a, b) => a - b)[2] ?? 0;
-    for (const t of g.systems) { if (t.id === from) continue; const d = sysDist(s, t);
+    // only stars of the same galaxy are ever in range, so the others are not even measured
+    const local = g.systems.filter(t => t.id !== from && galaxyOf(t) === galaxyOf(s)), third = local.map(t => sysDist(s, t)).sort((a, b) => a - b)[2] ?? 0;
+    for (const t of local) { const d = sysDist(s, t);
       if (warp && d <= Math.max(34 * boost, third)) out.push({ sys: t.id, turns: Math.max(1, Math.ceil(d / (17 * boost))), via: "warp" });
       else if (slow && d <= Math.max(24, third)) out.push({ sys: t.id, turns: Math.ceil(d * 0.8), via: "sub-light" }); } }
   if (s.wormhole !== null && s.wormholeKnown) out.push({ sys: s.wormhole, turns: 1, via: knows(g, "wormholeStabilization") ? "wormhole" : "unstable wormhole" });
@@ -86,26 +96,29 @@ export function ensureDefaultDesigns(g: GameState) {
 }
 
 /** Points your sensors listen from: owned stars, and every ship of yours, including ones between stars. */
-export function sensorOrigins(g: GameState): { x: number; y: number }[] {
-  const pts: { x: number; y: number }[] = [];
-  for (const s of g.systems) if (s.owner === 0) pts.push({ x: s.x, y: s.y });
+export function sensorOrigins(g: GameState): { x: number; y: number; galaxy: number }[] {
+  const pts: { x: number; y: number; galaxy: number }[] = [];
+  for (const s of g.systems) if (s.owner === 0) pts.push({ x: s.x, y: s.y, galaxy: galaxyOf(s) });
   for (const sh of g.ships) if (sh.civ === 0) {
     const here = g.systems[sh.sys]; if (!here) continue;
     if (sh.transit && sh.route[0]) {
       const to = g.systems[sh.route[0].sys];
       const f = to ? Math.min(1, Math.max(0, 1 - sh.eta / Math.max(1, sh.route[0].turns))) : 0;
-      pts.push(to ? { x: here.x + (to.x - here.x) * f, y: here.y + (to.y - here.y) * f } : { x: here.x, y: here.y });
-    } else pts.push({ x: here.x, y: here.y });
+      // a ship crossing a rift is in neither galaxy's map: it listens from where it left
+      pts.push(to && galaxyOf(to) === galaxyOf(here) ? { x: here.x + (to.x - here.x) * f, y: here.y + (to.y - here.y) * f, galaxy: galaxyOf(here) } : { x: here.x, y: here.y, galaxy: galaxyOf(here) });
+    } else pts.push({ x: here.x, y: here.y, galaxy: galaxyOf(here) });
   }
-  if (!pts.length && g.systems[0]) pts.push({ x: g.systems[0].x, y: g.systems[0].y });
+  if (!pts.length && g.systems[0]) pts.push({ x: g.systems[0].x, y: g.systems[0].y, galaxy: 0 });
   return pts;
 }
 /** How far, in light-years from Sol, the player can currently see. Ships extend this, not only owned systems. */
 export function explorationReach(g: GameState): number {
   const range = sensorRange(g), home = g.systems[0]; if (!home) return range;
   let far = range;
-  for (const o of sensorOrigins(g)) far = Math.max(far, Math.hypot(o.x - home.x, o.y - home.y) + range);
-  for (const s of g.systems) if (s.seen) far = Math.max(far, sysDist(home, s));
+  // once another galaxy is on the map nothing is left to hide by altitude
+  if (g.systems.some(s => s.seen && galaxyOf(s) !== 0)) return 1e9;
+  for (const o of sensorOrigins(g)) if (o.galaxy === 0) far = Math.max(far, Math.hypot(o.x - home.x, o.y - home.y) + range);
+  for (const s of g.systems) if (s.seen && galaxyOf(s) === 0) far = Math.max(far, sysDist(home, s));
   return far;
 }
 export function updateSensors(g: GameState) {
@@ -114,9 +127,13 @@ export function updateSensors(g: GameState) {
   for (const m of g.systems) if (m.owner === 0) { for (const s of g.systems.filter(x => x.id !== m.id).sort((a, b) => sysDist(a, m) - sysDist(b, m) || a.id - b.id).slice(0, 4)) s.seen = true; if (knows(g, "hyperspace")) for (const l of m.lanes) g.systems[l].seen = true; }
   // wormholes in systems explored before the detection technology existed are found as soon as it does
   if (knows(g, "wormholeDetection")) for (const s of g.systems) if (s.explored && s.wormhole !== null && !s.wormholeKnown) { s.wormholeKnown = true; g.systems[s.wormhole].wormholeKnown = true; g.systems[s.wormhole].seen = true; note(g, `A natural wormhole in ${s.name} leads to ${g.systems[s.wormhole].name}.`, "good"); }
-  for (const o of sensorOrigins(g)) for (const s of g.systems) if (Math.hypot(s.x - o.x, s.y - o.y) <= range) s.seen = true;
+  // long-range surveillance is built at home: in another galaxy sensors reach only so far around your ships and systems, so it is charted as you advance
+  for (const o of sensorOrigins(g)) { const reach = o.galaxy === 0 ? range : Math.min(range, FOREIGN_SENSOR_RANGE); for (const s of g.systems) if (galaxyOf(s) === o.galaxy && Math.hypot(s.x - o.x, s.y - o.y) <= reach) s.seen = true; }
+  // the far end of a rift shows on the map once the near end has been charted
+  for (const s of g.systems) if (s.rift != null && s.explored && !g.systems[s.rift].seen) { g.systems[s.rift].seen = true; note(g, `A rift at ${s.name} leads out of the galaxy, to ${g.systems[s.rift].name} in ${galaxyName(g, galaxyOf(g.systems[s.rift]))}. Ships can cross it in ${RIFT_TURNS.player} turns.`, "good"); }
   for (const s of g.systems) if (s.seen && s.owner !== null && s.owner !== 0 && knows(g, "alienSignalDetection")) contact(g, s.owner, `Signals from ${s.name}`);
 }
+export const galaxyName = (g: GameState, id: number): string => g.galaxies?.find(x => x.id === id)?.name ?? "the home galaxy";
 export function contact(g: GameState, civ: number, how: string) {
   const c = g.civs[civ]; if (!c || c.human || c.contact || !c.alive) return; c.contact = true; g.stats.firstContact ??= g.turn;
   note(g, `First contact: ${how}. You have met ${c.name}, a Type ${c.tech.toFixed(1)} civilization.`, "good");
@@ -153,7 +170,7 @@ export function moveShips(g: GameState) {
   for (const ship of g.ships) {
     if (ship.route.length) {
       ship.transit = true; ship.body = null; ship.eta--;
-      if (ship.eta <= 0) { const hop = ship.route.shift()!; ship.sys = hop.sys; ship.transit = false; arriveSystem(g, ship, hop.via); if (ship.route.length) ship.eta = ship.route[0].turns; else if (ship.destBody !== null) ship.inSysEta = ship.civ === 0 ? inSystemTurns(g) : 1; }
+      if (ship.eta <= 0) { const hop = ship.route.shift()!; ship.sys = hop.sys; ship.transit = false; arriveSystem(g, ship, hop.via); if (ship.route.length) ship.eta = ship.route[0].turns; else if (ship.next) { const n = ship.next; ship.next = null; ship.destBody = null; if (g.ships.includes(ship)) orderMove(g, ship, n.sys, n.body); } else if (ship.destBody !== null) ship.inSysEta = ship.civ === 0 ? inSystemTurns(g) : 1; }
     } else if (ship.destBody !== null) { ship.inSysEta--; if (ship.inSysEta <= 0) { ship.body = ship.destBody; ship.destBody = null; arriveBody(g, ship); } }
   }
 }
@@ -278,7 +295,7 @@ export function establishOutpost(g: GameState, ship: Ship): string | null {
   return null;
 }
 
-const idleAuto = (s: Ship) => s.civ === 0 && !!s.auto && !s.transit && !s.route.length && s.destBody === null;
+const idleAuto = (s: Ship) => s.civ === 0 && !!s.auto && s.campaign == null && !s.transit && !s.route.length && s.destBody === null;
 function closer(a: readonly number[], b: readonly number[]): boolean {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false;
 }
@@ -401,4 +418,44 @@ function automateWarships(g: GameState) {
 }
 
 /** Idle automated player ships take one order: colonies settle, probes survey, constructors build outposts, warships defend. */
-export function automateShips(g: GameState) { colonyOrders(g); automateProbes(g); automateBuilders(g); automateWarships(g); }
+/** Ships under a standing order to conquer a civilization. Each turn the idle ones head for the fleet's current objective:
+ *  the enemy system most of the fleet is already at or flying to, otherwise the nearest one. When it falls they move on.
+ *  The order ends when that civilization is gone, makes peace, or the player gives the ships another order. */
+/** How many ships a campaign sends against one system. A fleet of several times this many attacks several systems at once. */
+export const TASK_FORCE = 20;
+/** The systems a campaign is after: one civilization's, or (for a negative id) those of everyone you are at war with in one galaxy. */
+export function campaignTargets(g: GameState, campaign: number): StarSystem[] {
+  if (campaign >= 0) return g.civs[campaign]?.alive && g.civs[campaign].status === "war" ? g.systems.filter(x => x.owner === campaign) : [];
+  return g.systems.filter(x => galaxyOf(x) === -campaign - 1 && x.owner !== null && x.owner !== 0 && g.civs[x.owner]?.alive && g.civs[x.owner].status === "war");
+}
+export function campaignOrders(g: GameState) {
+  const fleets = new Map<number, Ship[]>();
+  for (const s of g.ships) if (s.civ === 0 && s.campaign != null) fleets.set(s.campaign, [...(fleets.get(s.campaign) ?? []), s]);
+  for (const [civ, ships] of fleets) {
+    const c = civ >= 0 ? g.civs[civ] : null, targets = campaignTargets(g, civ), owns = (x: StarSystem | undefined) => !!x && targets.includes(x);
+    if (!targets.length) {
+      for (const s of ships) s.campaign = null;
+      const left = `${ships.length} ship${ships.length === 1 ? "" : "s"} await new orders.`;
+      note(g, civ < 0 ? `The campaign in ${galaxyName(g, -civ - 1)} is over: no enemy holds a system there. ${left}` : !c || !c.alive || c.status === "war" ? `The campaign against ${c?.name ?? "them"} is over: nothing of theirs is left. ${left}` : `You are no longer at war with ${c.name}. The campaign fleet has stood down.`, "good");
+      continue;
+    }
+    const dest = (s: Ship) => (s.route.length ? s.route[s.route.length - 1].sys : s.sys), load = new Map<number, number>();
+    for (const s of ships) if (owns(g.systems[dest(s)])) load.set(dest(s), (load.get(dest(s)) ?? 0) + 1);
+    // A big fleet splits into task forces of about TASK_FORCE ships and takes several systems at once; a small one stays together.
+    const idle = ships.filter(s => !s.transit && !s.route.length), lead = idle[0] ?? ships[0];
+    const want = Math.max(1, Math.min(targets.length, Math.floor(ships.length / TASK_FORCE)));
+    const turnsTo = new Map<string, number | null>(), turns = (from: number, to: number) => { const k = from + ">" + to; if (!turnsTo.has(k)) turnsTo.set(k, from === to ? 0 : routeTurns(g, from, to)); return turnsTo.get(k)!; };
+    const active = [...load].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(x => x[0]).slice(0, want);
+    if (active.length < want) active.push(...targets.filter(t => !active.includes(t.id)).map(t => ({ id: t.id, turns: turns(lead.sys, t.id) })).filter((t): t is { id: number; turns: number } => t.turns !== null).sort((a, b) => a.turns - b.turns || a.id - b.id).slice(0, want - active.length).map(t => t.id));
+    if (!active.length) continue;
+    const share = Math.ceil(ships.length / active.length);
+    for (const s of idle) {
+      // a ship stays where it is besieging unless that task force is over strength and another is short
+      if (active.includes(s.sys) && (load.get(s.sys) ?? 0) <= share) continue;
+      const open = active.filter(a => a !== s.sys && (load.get(a) ?? 0) < share).map(a => ({ a, t: turns(s.sys, a) })).filter((x): x is { a: number; t: number } => x.t !== null).sort((x, y) => x.t - y.t || x.a - y.a)[0];
+      if (!open) continue;
+      if (orderMove(g, s, open.a, null) === null) { load.set(open.a, (load.get(open.a) ?? 0) + 1); if (active.includes(s.sys)) load.set(s.sys, (load.get(s.sys) ?? 1) - 1); }
+    }
+  }
+}
+export function automateShips(g: GameState) { campaignOrders(g); colonyOrders(g); automateProbes(g); automateBuilders(g); automateWarships(g); }

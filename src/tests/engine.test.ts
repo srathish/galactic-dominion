@@ -37,8 +37,9 @@ describe("world and galaxy generation", () => {
   it("builds a connected galaxy with our solar system and rivals far from it", () => {
     for (const size of ["tiny", "small"]) { const g = newGame(3, { galaxy: size }), seen = new Set([0]), q = [0];
       while (q.length) { const u = q.pop()!; for (const v of g.systems[u].lanes) if (!seen.has(v)) { seen.add(v); q.push(v); } }
-      expect(seen.size).toBe(g.systems.length); expect(g.systems[0].name).toBe("Sol"); expect(g.bodies.filter(b => b.system === 0).map(b => b.name)).toContain("Mars"); expect(g.civs.length).toBeGreaterThan(4);
-      for (const c of g.civs.slice(1)) expect(Math.hypot(g.systems[c.home].x - g.systems[0].x, g.systems[c.home].y - g.systems[0].y)).toBeGreaterThan(25); }
+      const homeGalaxy = g.systems.filter(x => (x.galaxy ?? 0) === 0);
+      expect(seen.size).toBe(homeGalaxy.length); expect(g.systems[0].name).toBe("Sol"); expect(g.bodies.filter(b => b.system === 0).map(b => b.name)).toContain("Mars"); expect(g.civs.length).toBeGreaterThan(4);
+      for (const c of g.civs.slice(1).filter(c => (g.systems[c.home].galaxy ?? 0) === 0)) expect(Math.hypot(g.systems[c.home].x - g.systems[0].x, g.systems[c.home].y - g.systems[0].y)).toBeGreaterThan(25); }
   });
 });
 describe("hex maths and calendar", () => {
@@ -93,7 +94,7 @@ describe("commands and turns", () => {
 });
 describe("space, combat and saves", () => {
   it("always shows some stars near home, and they can be reached once you have a drive", () => { for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) { const g = newGame(seed), near = g.systems.filter(s => s.seen && s.id !== 0); expect(near.length, `seed ${seed}`).toBeGreaterThanOrEqual(4); learn(g, "generationShips"); expect(near.some(s => findRoute(g, 0, 0, s.id)), `seed ${seed} sub-light`).toBe(true); } });
-  it("needs a drive to leave the solar system, then finds routes", () => { const g = newGame(6), far = g.systems[0].lanes[0]; expect(findRoute(g, 0, 0, far)).toBeNull(); learn(g, "hyperspace"); expect(findRoute(g, 0, 0, far)!.length).toBe(1); const any = g.systems[g.systems.length - 1].id; expect(findRoute(g, 0, 0, any)).not.toBeNull(); });
+  it("needs a drive to leave the solar system, then finds routes", () => { const g = newGame(6), far = g.systems[0].lanes[0]; expect(findRoute(g, 0, 0, far)).toBeNull(); learn(g, "hyperspace"); expect(findRoute(g, 0, 0, far)!.length).toBe(1); const any = g.systems.filter(x => (x.galaxy ?? 0) === 0).pop()!.id; expect(findRoute(g, 0, 0, any)).not.toBeNull(); });
   it("resolves the same battle the same way", () => {
     const run = () => { const g = newGame(9); learn(g, "orbitalDefense", "railguns", "advancedAlloys"); g.designs.push({ id: "f", name: "F", hull: "frigate", weapon: "kinetic", defense: "armor", engine: 1 }); const foe = g.civs[1]; foe.contact = true; foe.status = "war"; const sys = g.systems[0].lanes[0];
       for (let i = 0; i < 4; i++) spawnShip(g, 0, "f", sys, null); for (let i = 0; i < 4; i++) spawnShip(g, foe.id, "ai:frigate", sys, null); const r = battle(g, sys, 0, foe.id)!; return [r.aLost, r.bLost, r.rounds.length, g.ships.length]; };

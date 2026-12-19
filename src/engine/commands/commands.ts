@@ -4,7 +4,7 @@ import { DISTRICTS } from "../../data/districts";
 import { DEFENSES, EVOLUTIONS, GOVERNMENTS, HULLS, WEAPONS } from "../../data/space";
 import { districtAllowed, districtCost, empireMods, shipCost, syncPopulation, upgradeCost } from "../economy/economy";
 import { processTurn, advanceResearchGoal, researchPath, techAvailable, completeQueueItem, enqueueUpgrade } from "../turns/turn";
-import { colonize, colonyCapacity, designOf, knows, megaAllowed, note, orderMove, canColonize, cancelOrders, establishOutpost } from "../space/space";
+import { awaitingDeparture, campaignOrders, campaignTargets, colonize, colonyCapacity, designOf, knows, megaAllowed, note, orderMove, canColonize, cancelOrders, establishOutpost } from "../space/space";
 import { diplomacyAction } from "../diplomacy/diplomacy";
 import { resolveEvent } from "../events/events";
 import { lacking } from "../../data/advice";
@@ -65,7 +65,7 @@ export function applyCommand(g: GameState, c: Command): string | null {
       const d = g.designs.find(x => x.id === c.design); if (!d) return "No such ship design."; if (!knows(g, HULLS[d.hull].requires)) return "That hull is not researched.";
       const elevator = g.systems[g.bodies[w.body].system].megas.some(m => m.id === "spaceElevator" && m.stage > 0) ? 0.75 : 1, base = shipCost(g, d.id, empireMods(g)), cost = { production: Math.round(base.production * elevator * SPEED_COST[g.speed]), minerals: Math.round(base.minerals * elevator) };
       if (g.stock.minerals < cost.minerals) return lacking("minerals", `${d.name} needs ${cost.minerals} minerals and you have ${Math.floor(g.stock.minerals)}.`);
-      g.stock.minerals -= cost.minerals; s.queue.push({ kind: "ship", design: d.id, label: d.name, progress: 0, cost: cost.production, minerals: cost.minerals }); break; }
+      g.stock.minerals -= cost.minerals; s.queue.push({ kind: "ship", design: d.id, label: d.name, progress: 0, cost: cost.production, minerals: cost.minerals, ...(c.auto ? { auto: true } : {}) }); break; }
     case "queueSettler": {
       const w = g.worlds[c.world], s = settlement(c.world, c.settlement); if (!s) return "No such settlement."; if (s.queue.length >= MAX_QUEUE) return "The construction queue is full.";
       const why = settlerBlocked(g, w, s); if (why) return why; if (g.stock.minerals < SETTLER.minerals) return lacking("minerals", `Settlers need ${SETTLER.minerals} minerals and you have ${Math.floor(g.stock.minerals)}.`);
@@ -77,17 +77,29 @@ export function applyCommand(g: GameState, c: Command): string | null {
     case "moveShips": {
       const ships = c.ships.map(id => g.ships.find(s => s.id === id && s.civ === 0)).filter(Boolean); if (!ships.length) return "No ships selected.";
       if (!g.systems[c.sys]) return "No such system."; if (c.body !== null && g.bodies[c.body]?.system !== c.sys) return "That world is in another system."; if (!g.systems[c.sys].seen) return "You cannot see that star yet.";
-      let err: string | null = null, moved = 0; for (const s of ships) { const e = orderMove(g, s!, c.sys, c.body); if (e) { err = e; continue; } moved++;
+      let err: string | null = null, moved = 0; for (const s of ships) {
+        // a ship between stars cannot turn, but it can be told where to go the moment it arrives
+        if (s!.transit && !awaitingDeparture(s!)) { s!.next = { sys: c.sys, body: c.body }; s!.campaign = null; if (c.body !== null) s!.auto = false; moved++; continue; }
+        s!.next = null; const e = orderMove(g, s!, c.sys, c.body); if (e) { err = e; continue; } moved++;
         const hull = designOf(g, s!.design).hull, target = c.body !== null ? g.bodies[c.body] : null;
         // a colony ship sent to a world it can settle settles there; one sent to a world it cannot just parks
         s!.settle = hull === "colony" && !!target && canColonize(g, target) === null;
         if (s!.settle && s!.body === c.body && !s!.transit && s!.destBody === null) colonize(g, s!);
         // sent to a star (no world picked), a ship on Auto stays on Auto and carries on by itself once it arrives
-        if (target || c.sys === s!.sys) s!.auto = false; }
+        if (target || c.sys === s!.sys) s!.auto = false; s!.campaign = null; }
       if (!moved) return err; break; }
     case "stopShips": {
-      let n = 0; for (const id of c.ships) { const s = g.ships.find(x => x.id === id && x.civ === 0); if (s && cancelOrders(s)) { s.auto = false; n++; } }
+      let n = 0; for (const id of c.ships) { const s = g.ships.find(x => x.id === id && x.civ === 0); if (s && (cancelOrders(s) || s.next)) { s.next = null; s.auto = false; s.campaign = null; n++; } }
       if (!n) return "Those ships are already between stars and cannot stop."; break; }
+    case "campaign": {
+      const ships = c.ships.map(id => g.ships.find(s => s.id === id && s.civ === 0)).filter((s): s is NonNullable<typeof s> => !!s); if (!ships.length) return "No ships selected.";
+      if (c.civ === null && c.galaxy === undefined) { for (const s of ships) s.campaign = null; break; }
+      const target = c.civ ?? -(c.galaxy ?? 0) - 1;
+      if (c.civ !== null) { const foe = g.civs[c.civ]; if (!foe || foe.human || !foe.alive) return "No such civilization."; if (!foe.contact) return "You have not made contact with them."; if (foe.status !== "war") return `You are not at war with ${foe.name}. Declare war first.`; }
+      else if (!campaignTargets(g, target).length) return "You are at war with no one who holds a system in that galaxy.";
+      const armed = ships.filter(s => HULLS[designOf(g, s.design).hull].atk > 0); if (!armed.length) return "A campaign needs warships.";
+      for (const s of armed) { s.campaign = target; s.auto = false; s.settle = false; s.next = null; if (!s.transit || awaitingDeparture(s)) cancelOrders(s); }
+      campaignOrders(g); break; }
     case "sendColonists": {
       const b = g.bodies[c.body]; if (!b) return "No such world."; const why = canColonize(g, b); if (why) return why;
       const ships = c.ships.map(id => g.ships.find(s => s.id === id && s.civ === 0 && designOf(g, s.design).hull === "colony")).filter(Boolean); if (!ships.length) return "No colony ship selected.";
