@@ -9,6 +9,8 @@ export function fromSave(raw: unknown): GameState | null {
   let millions = 0;
   for (const w of s.state.worlds) for (const st of w.settlements ?? []) { st.density ??= 1; if (w.owner === 0) millions += st.population; }
   s.state.globalPopulation = millions / 1000;
+  // ships moved to Civ-style 100 HP; older saves kept hull points in the hundreds
+  for (const sh of s.state.ships ?? []) if (sh.hp > 100) sh.hp = 100;
   return s.state;
 }
 /** An autosave can recover a game only when that game is not already lost. */

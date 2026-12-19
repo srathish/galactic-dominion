@@ -57,6 +57,10 @@ export interface Ship {
   destBody: number | null; inSysEta: number;
   /** Colony ships found a settlement on arrival. auto lets any player ship choose its own orders. */
   settle?: boolean; auto?: boolean;
+  /** the last turn this ship fought; ships that fought do not repair that turn */
+  fought?: number;
+  /** combat experience; ranks at 10, 30, 60, 100 and 150 */
+  xp?: number;
 }
 export interface Civ {
   id: number; key: string; name: string; color: string; human: boolean; alive: boolean; dormant: boolean;
@@ -67,7 +71,7 @@ export interface Civ {
   warSince: number; wars: number[]; grievance: number;
 }
 export interface Note { turn: number; text: string; kind: "info" | "good" | "warn"; }
-export interface BattleReport { turn: number; sys: number; a: number; b: number; rounds: { aHp: number; bHp: number; aDmg: number; bDmg: number }[]; aLost: number; bLost: number; winner: number | null; }
+export interface BattleReport { turn: number; sys: number; a: number; b: number; rounds: { aHp: number; bHp: number; aDmg: number; bDmg: number }[]; aLost: number; bLost: number; winner: number | null; /** ships of the beaten side taken by the winner */ captured?: number; }
 export type Command =
   | { type: "setResearch"; tech: string }
   | { type: "setResearchGoal"; tech: string | null }

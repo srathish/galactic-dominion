@@ -1,6 +1,7 @@
 import { BODY, DEFENSES, DISCOVERIES, HULLS, MEGAS, WEAPONS } from "../../data/space";
-import { TECH_LIST } from "../../data/technologies";
+import { TECH_LIST, TECHS } from "../../data/technologies";
 import { hash2 } from "../rng";
+import { COMBAT_RULES, DEFENSE_BONUS, HULL_STRENGTH, WEAPON_BONUS, rankOf } from "../../data/combat";
 import { addSettlement, makeSurface } from "../generation/world";
 import { empireMods } from "../economy/economy";
 import type { Body, GameState, Hop, Note, Ship, ShipDesign, StarSystem, WorldKind } from "../types";
@@ -49,11 +50,23 @@ export function designOf(g: GameState, id: string): ShipDesign {
   if (id.startsWith("ai:")) { const hull = id.slice(3); return { id, name: HULLS[hull].name, hull, weapon: hull === "corvette" ? "kinetic" : hull === "frigate" ? "missiles" : hull === "destroyer" ? "laser" : "plasma", defense: hull === "cruiser" || hull === "battleship" ? "shields" : "armor", engine: 1 }; }
   return g.designs.find(d => d.id === id) ?? { id, name: "Unknown", hull: "probe", weapon: null, defense: null, engine: 1 };
 }
-export interface ShipStats { name: string; hull: string; role: string; maxHp: number; atk: number; weapon: string | null; defense: string | null; }
-export function shipStats(g: GameState, ship: { civ: number; design: string }): ShipStats {
-  const d = designOf(g, ship.design), hull = HULLS[d.hull], def = d.defense ? DEFENSES[d.defense] : null, wpn = d.weapon ? WEAPONS[d.weapon] : null;
-  const tech = ship.civ === 0 ? (knows(g, "neutronium") ? 1.3 : knows(g, "nanotechnology") ? 1.15 : 1) : 0.7 + g.civs[ship.civ].tech * 0.45;
-  return { name: d.name, hull: d.hull, role: hull.role, maxHp: Math.round(hull.hp * (def?.hp ?? 1) * tech), atk: hull.atk * (wpn?.dmg ?? (hull.atk ? 0.8 : 0)) * (ship.civ === 0 ? 1 : 0.7 + g.civs[ship.civ].tech * 0.45), weapon: d.weapon, defense: d.defense };
+/** A ship's combat numbers. strength is its Combat Strength when defending; atk its strength when firing (0 if it cannot fight). */
+export interface ShipStats { name: string; hull: string; role: string; maxHp: number; atk: number; strength: number; rank: number; weapon: string | null; defense: string | null; }
+/** How advanced a civilization's arms are, from 1 to 6. A rival's comes from its technology; yours from the Military research you know (+0.5 each). */
+export function militaryLevel(g: GameState, civ: number): number {
+  if (civ !== 0) return g.civs[civ]?.tech ?? 1;
+  return Math.min(6, 1 + 0.5 * g.research.known.filter(t => TECHS[t]?.track === "Military").length);
+}
+/** Arms technology as a strength multiplier: +12% per level above 1, the same rule for everyone. */
+export const militaryFactor = (level: number) => 1 + (COMBAT_RULES.armsPerLevel / 100) * (level - 1);
+export function shipStats(g: GameState, ship: { civ: number; design: string; xp?: number }): ShipStats {
+  const d = designOf(g, ship.design), hull = HULLS[d.hull], rank = rankOf(ship.xp);
+  // Civ-style: bonuses are percentages that add together, then multiply the hull's base strength
+  const pct = (COMBAT_RULES.armsPerLevel * (militaryLevel(g, ship.civ) - 1)) + COMBAT_RULES.rankBonus * rank + (ship.civ === 0 ? (knows(g, "neutronium") ? 20 : knows(g, "nanotechnology") ? 10 : 0) : 0);
+  const base = (HULL_STRENGTH[d.hull] ?? 5) * (1 + pct / 100), armed = hull.atk > 0;
+  return { name: d.name, hull: d.hull, role: hull.role, maxHp: COMBAT_RULES.hp, rank,
+    atk: armed ? base * (1 + (WEAPON_BONUS[d.weapon ?? "none"] ?? 0) / 100) : 0,
+    strength: base * (1 + (DEFENSE_BONUS[d.defense ?? "none"] ?? 0) / 100), weapon: d.weapon, defense: d.defense };
 }
 export function fleetPower(g: GameState, civ: number, sys: number | null = null): number { let p = 0; for (const s of g.ships) if (s.civ === civ && (sys === null || (s.sys === sys && !s.transit))) { const st = shipStats(g, s); p += st.atk * 4 + s.hp * 0.25; } return p; }
 export function spawnShip(g: GameState, civ: number, design: string, sys: number, body: number | null): Ship {
@@ -183,6 +196,21 @@ export function colonize(g: GameState, ship: Ship): string | null {
   b.owner = 0; w.owner = 0; if (g.systems[b.system].owner === null) g.systems[b.system].owner = 0; g.ships.splice(g.ships.indexOf(ship), 1);
   g.stats.firstColony ??= g.turn; note(g, `Colony founded: ${s.name} on ${b.name}.`, "good"); return null;
 }
+/** Megastructures that share know-how: finishing one makes the others a little easier. */
+const MEGA_KIN: Record<string, string[]> = {
+  spaceElevator: ["orbitalRing"], orbitalRing: ["spaceElevator"], dysonSwarm: ["dysonSphere", "matrioshka"], dysonSphere: ["dysonSwarm", "matrioshka"],
+  matrioshka: ["dysonSphere"], blackHoleReactor: ["artificialStar"], artificialStar: ["blackHoleReactor"], nexus: ["genesisGate"], genesisGate: ["nexus"]
+};
+/** The experience curve: each finished megastructure of a type makes the next one 25% cheaper (down to 40% of the price)
+ *  and 15% quicker per stage (down to half the time). Finished related types count for half. */
+export function megaPrice(g: GameState, id: string) {
+  const def = MEGAS[id], mods = empireMods(g);
+  let finished = 0, related = 0;
+  for (const s of g.systems) if (s.owner === 0) for (const x of s.megas) if (x.done) { if (x.id === id) finished++; else if (MEGA_KIN[id]?.includes(x.id)) related++; }
+  const xp = finished + related * 0.5, costF = Math.max(0.4, Math.pow(0.75, xp)), timeF = Math.max(0.5, Math.pow(0.85, xp));
+  return { credits: Math.round(def.credits * mods.megaCost * costF), minerals: Math.round(def.minerals * mods.megaCost * costF), turns: Math.max(2, Math.round(def.turns * timeF)),
+    finished, related, discount: Math.round((1 - costF) * 100), faster: Math.round((1 - timeF) * 100) };
+}
 export function megaAllowed(g: GameState, sys: number, body: number | null, id: string): string | null {
   const def = MEGAS[id], s = g.systems[sys]; if (!def) return "Unknown project."; if (!knows(g, def.requires)) return "Technology not researched.";
   if (s.owner !== 0) return "You must own the system."; if (!g.ships.some(x => x.civ === 0 && x.sys === sys && !x.transit && designOf(g, x.design).hull === "builder")) return "A constructor ship must be in the system.";
@@ -190,16 +218,15 @@ export function megaAllowed(g: GameState, sys: number, body: number | null, id: 
   if (def.site === "blackhole" && s.star !== "blackhole") return "Only at a black hole."; if (def.site === "star" && (s.star === "blackhole" || s.star === "neutron")) return "Needs a living star.";
   if (def.site === "planet" && (body === null || g.bodies[body].owner !== 0 || g.bodies[body].world === null)) return "Needs one of your settled worlds.";
   if (def.needs && !s.megas.some(m => m.id === def.needs && m.done)) return `Needs a finished ${MEGAS[def.needs].name} here.`;
-  const m = empireMods(g); if (g.stock.credits < def.credits * m.megaCost || g.stock.minerals < def.minerals * m.megaCost) return `Each stage needs ${Math.round(def.credits * m.megaCost)} credits and ${Math.round(def.minerals * m.megaCost)} minerals. Buy minerals on the market or build more industry.`; return null;
+  const p = megaPrice(g, id); if (g.stock.credits < p.credits || g.stock.minerals < p.minerals) return `Each stage needs ${p.credits} credits and ${p.minerals} minerals. Buy minerals on the market or build more industry.`; return null;
 }
 /** Advances megastructures. Each stage is paid for when it starts and then takes a fixed number of turns. */
 export function buildMegas(g: GameState) {
-  const m = empireMods(g);
   for (const s of g.systems) for (const x of s.megas) {
-    if (x.done || s.owner !== 0) continue; const def = MEGAS[x.id];
-    if (x.progress < 0) { const c = def.credits * m.megaCost, mi = def.minerals * m.megaCost; if (g.stock.credits >= c && g.stock.minerals >= mi) { g.stock.credits -= c; g.stock.minerals -= mi; x.progress = 0; } else continue; }
+    if (x.done || s.owner !== 0) continue; const def = MEGAS[x.id], price = megaPrice(g, x.id);
+    if (x.progress < 0) { if (g.stock.credits >= price.credits && g.stock.minerals >= price.minerals) { g.stock.credits -= price.credits; g.stock.minerals -= price.minerals; x.progress = 0; } else continue; }
     x.progress++;
-    if (x.progress >= def.turns) { x.stage++; x.progress = -1; if (x.stage >= def.stages) { x.done = true; x.progress = 0; g.stats["mega:" + x.id] ??= g.turn; note(g, `${def.name} completed at ${s.name}.`, "good");
+    if (x.progress >= price.turns) { x.stage++; x.progress = -1; if (x.stage >= def.stages) { x.done = true; x.progress = 0; g.stats["mega:" + x.id] ??= g.turn; note(g, `${def.name} completed at ${s.name}.`, "good");
         if (x.id === "ringworld") { const b: Body = { id: g.bodies.length, system: s.id, name: `${s.name} Ringworld`, type: "ring", orbit: 2.5, size: 4, parent: null, world: null, owner: 0, outpost: false, surveyed: true, seed: (g.seed * 53 + s.id * 7919) | 0 }; g.bodies.push(b); s.bodies.push(b.id); } }
       else note(g, `${def.name} at ${s.name}: stage ${x.stage} of ${def.stages} finished.`); }
   }

@@ -6,7 +6,8 @@ import { calendar, gameCalendar } from "../engine/calendar/calendar";
 import { applyCommand } from "../engine/commands/commands";
 import { EVENTS } from "../engine/events/events";
 import { newGame } from "../engine/simulation";
-import { automateShips, spawnShip } from "../engine/space/space";
+import { automateShips, megaPrice, shipStats, spawnShip } from "../engine/space/space";
+import { battle, repairShips } from "../engine/combat/combat";
 import type { GameState, Ship } from "../engine/types";
 
 const learn = (g: GameState, ...ids: string[]) => { for (const id of ids) if (!g.research.known.includes(id)) g.research.known.push(id); };
@@ -260,5 +261,82 @@ describe("ship orders", () => {
     applyCommand(g, { type: "moveShips", ships: [a.id], sys: far.id, body: null });
     applyCommand(g, { type: "moveShips", ships: [b.id], sys: 0, body: mars.id });
     expect(a.auto).toBe(true); expect(b.auto).toBe(false);
+  });
+});
+
+describe("megastructure experience", () => {
+  it("each finished megastructure of a type makes the next cheaper and faster, down to a floor", () => {
+    const g = newGame(11);
+    const base = megaPrice(g, "dysonSwarm"), sphere0 = megaPrice(g, "dysonSphere");
+    expect(base.discount).toBe(0);
+    const own = g.systems.filter(s => s.id !== 0).slice(0, 6); for (const s of own) s.owner = 0;
+    own[0].megas.push({ id: "dysonSwarm", body: null, stage: 5, progress: 0, done: true });
+    const one = megaPrice(g, "dysonSwarm");
+    expect(one.credits).toBeLessThan(base.credits); expect(one.discount).toBe(25); expect(one.turns).toBeLessThan(base.turns);
+    expect(megaPrice(g, "dysonSphere").credits).toBeLessThan(sphere0.credits);            // related know-how helps a little
+    expect(megaPrice(g, "dysonSphere").credits).toBeGreaterThan(sphere0.credits * 0.75);
+    for (const s of own.slice(1)) s.megas.push({ id: "dysonSwarm", body: null, stage: 5, progress: 0, done: true });
+    const many = megaPrice(g, "dysonSwarm");
+    expect(many.discount).toBe(60); expect(many.turns).toBeGreaterThanOrEqual(Math.round(base.turns * 0.5));
+  });
+});
+
+describe("combat with odds", () => {
+  const setup = (seed: number) => {
+    const g = newGame(seed), foe = g.civs.find(c => !c.human && !c.dormant)!, sys = g.systems.find(s => s.owner === null && s.id !== 0)!.id;
+    foe.status = "war"; foe.contact = true; foe.tech = 1; hull(g, "frigate", "kinetic");
+    return { g, foe, sys };
+  };
+  it("military research raises your strength when firing and defending; HP stays 100", () => {
+    const { g } = setup(21), before = shipStats(g, { civ: 0, design: "frigate" });
+    learn(g, "orbitalDefense", "railguns", "guidedMissiles", "laserWeapons");
+    const after = shipStats(g, { civ: 0, design: "frigate" });
+    expect(after.atk).toBeGreaterThan(before.atk * 1.2); expect(after.strength).toBeGreaterThan(before.strength * 1.2); expect(after.maxHp).toBe(100);
+  });
+  it("an even fight usually ends with ships lost, and the result is not fixed", () => {
+    let decided = 0, aWins = 0, bWins = 0, losses = 0;
+    for (let k = 0; k < 40; k++) {
+      const { g, foe, sys } = setup(30 + k);
+      for (let i = 0; i < 5; i++) { spawnShip(g, 0, "frigate", sys, null); spawnShip(g, foe.id, "frigate", sys, null); }
+      let r = battle(g, sys, 0, foe.id)!; losses += r.aLost + r.bLost;
+      if (r.winner === null) { g.turn++; r = battle(g, sys, 0, foe.id) ?? r; losses += r.aLost + r.bLost; }   // an even fight carries on next turn
+      if (r.winner !== null) decided++; if (r.winner === 0) aWins++; if (r.winner === foe.id) bWins++;
+    }
+    expect(losses).toBeGreaterThan(40); expect(decided).toBeGreaterThan(20); expect(aWins).toBeGreaterThan(3); expect(bWins).toBeGreaterThan(3);
+  });
+  it("damaged ships repair when they do not fight, fastest in their own systems", () => {
+    const { g, sys } = setup(22), home = g.ships.length;
+    const out = spawnShip(g, 0, "frigate", sys, null), mine = spawnShip(g, 0, "frigate", 0, null), max = out.hp;
+    out.hp = Math.round(max / 2); mine.hp = Math.round(max / 2); expect(g.ships.length).toBe(home + 2);
+    repairShips(g);
+    expect(out.hp).toBeGreaterThan(max / 2); expect(mine.hp - max / 2).toBeGreaterThan(out.hp - max / 2);
+    out.fought = g.turn; const before = out.hp; repairShips(g); expect(out.hp).toBe(before);
+  });
+});
+
+describe("civ-style combat", () => {
+  it("a strength lead is decisive, following the fourth-power ratio", async () => {
+    const { expectedDamage, ratioMultiplier } = await import("../data/combat");
+    expect(Math.round(expectedDamage(10, 10))).toBe(30);
+    expect(ratioMultiplier(20, 10)).toBeGreaterThan(1.7); expect(Math.round(expectedDamage(10, 20))).toBeLessThan(18);
+    expect(expectedDamage(30, 10)).toBeGreaterThan(85);
+  });
+  it("ships gain experience and rank up", () => {
+    const g = newGame(41), foe = g.civs.find(c => !c.human && !c.dormant)!, sys = g.systems.find(s => s.owner === null && s.id !== 0)!.id;
+    foe.status = "war"; foe.contact = true; foe.tech = 1; hull(g, "cruiser", "laser"); hull(g, "corvette", "kinetic");
+    const vet = spawnShip(g, 0, "cruiser", sys, null); spawnShip(g, foe.id, "corvette", sys, null); spawnShip(g, foe.id, "corvette", sys, null);
+    battle(g, sys, 0, foe.id);
+    expect(vet.xp).toBeGreaterThanOrEqual(10); expect(shipStats(g, vet).rank).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("prize ships", () => {
+  it("a beaten side's unarmed and badly damaged ships are captured", () => {
+    const g = newGame(51), foe = g.civs.find(c => !c.human && !c.dormant)!, sys = g.systems.find(s => s.owner === null && s.id !== 0)!.id;
+    foe.status = "war"; foe.contact = true; foe.tech = 1; hull(g, "battleship", "plasma"); hull(g, "corvette", "kinetic"); hull(g, "colony");
+    for (let i = 0; i < 3; i++) spawnShip(g, 0, "battleship", sys, null);
+    const prize = spawnShip(g, foe.id, "colony", sys, null); spawnShip(g, foe.id, "corvette", sys, null);
+    const r = battle(g, sys, 0, foe.id)!;
+    expect(r.winner).toBe(0); expect(prize.civ).toBe(0); expect(g.ships.includes(prize)).toBe(true); expect(r.captured).toBeGreaterThanOrEqual(1);
   });
 });
