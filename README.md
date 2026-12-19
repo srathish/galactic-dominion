@@ -42,7 +42,7 @@ The goal box above the minimap always shows the next thing to try. In short:
 Press T (or /) and type an order instead of clicking. It is a built-in parser, not an AI service, and it never starts a war by itself.
 
 - `send 5 ships to attack Xanve`, `move all destroyers from Sol to Zepharn`, `send everything home`
-- `conquer the Aetherian Concord with all battleships` starts a campaign: those ships take that civilization's systems one after another until you say `call off the campaign`
+- `conquer the Aetherian Concord with all battleships` starts a campaign: those ships take that civilization's systems until you say `call off the campaign`; a fleet of 40 or more splits into task forces and takes several at once. `attack all of Andromeda` does the same against everyone you are at war with in a galaxy
 - `declare war on the Sylari Union`, `make peace with the Ilmari`
 - `build 10 battleships`, `build a Dyson sphere at Sol`, `build a gate at Wynune`
 - `put all constructors on auto`, `research warp drive`, `end 5 turns`, `status`, `show Andromeda`

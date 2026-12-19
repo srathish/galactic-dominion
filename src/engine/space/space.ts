@@ -170,7 +170,10 @@ export function moveShips(g: GameState) {
   for (const ship of g.ships) {
     if (ship.route.length) {
       ship.transit = true; ship.body = null; ship.eta--;
-      if (ship.eta <= 0) { const hop = ship.route.shift()!; ship.sys = hop.sys; ship.transit = false; arriveSystem(g, ship, hop.via); if (ship.route.length) ship.eta = ship.route[0].turns; else if (ship.next) { const n = ship.next; ship.next = null; ship.destBody = null; if (g.ships.includes(ship)) orderMove(g, ship, n.sys, n.body); } else if (ship.destBody !== null) ship.inSysEta = ship.civ === 0 ? inSystemTurns(g) : 1; }
+      if (ship.eta <= 0) { const hop = ship.route.shift()!; ship.sys = hop.sys; ship.transit = false; arriveSystem(g, ship, hop.via);
+        // an order given in flight is obeyed at the first star reached, not at the end of the old route
+        if (ship.next) { const n = ship.next; ship.next = null; ship.route = []; ship.destBody = null; ship.settle = false; if (g.ships.includes(ship)) orderMove(g, ship, n.sys, n.body); }
+        else if (ship.route.length) ship.eta = ship.route[0].turns; else if (ship.destBody !== null) ship.inSysEta = ship.civ === 0 ? inSystemTurns(g) : 1; }
     } else if (ship.destBody !== null) { ship.inSysEta--; if (ship.inSysEta <= 0) { ship.body = ship.destBody; ship.destBody = null; arriveBody(g, ship); } }
   }
 }

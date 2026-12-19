@@ -173,7 +173,7 @@ export function councilTurn(g: GameState) {
 export function crisisTurn(g: GameState, speed: number) {
   const at = Math.round(280 * speed);
   if (!g.crisis.active && !g.crisis.defeated && g.turn >= at) {
-    const far = (a: GameState["systems"][number]) => sysDist(a, g.systems[0]), rim = g.systems.filter(s => s.owner !== 0 && s.id !== 0 && !g.civs.some(c => c.home === s.id)).sort((a, b) => (a.owner === null ? 0 : 1) - (b.owner === null ? 0 : 1) || far(b) - far(a) || a.id - b.id)[0]; if (!rim) return;
+    const far = (a: GameState["systems"][number]) => sysDist(a, g.systems[0]), rim = g.systems.filter(s => s.owner !== 0 && s.id !== 0 && !g.civs.some(c => c.home === s.id)).sort((a, b) => galaxyOf(a) - galaxyOf(b) && (galaxyOf(a) === 0 ? -1 : galaxyOf(b) === 0 ? 1 : 0) || (a.owner === null ? 0 : 1) - (b.owner === null ? 0 : 1) || far(b) - far(a) || a.id - b.id)[0]; if (!rim) return;   // in the home galaxy while any of it is not yours, otherwise beyond it
     const id = g.civs.length; g.civs.push({ id, key: "voidborn", name: "The Voidborn", color: "#ff3df2", human: false, alive: true, dormant: false, aggr: 1, sci: 0, trade: 0, expand: 0, home: rim.id, tech: 1.7, economy: 200, contact: true, trust: -100, status: "war", treaties: { trade: false, research: false, nap: false, borders: false }, warSince: g.turn, wars: g.civs.filter(c => !c.human).map(c => c.id), grievance: 0 });
     for (const c of g.civs) if (!c.human && c.id !== id && !c.wars.includes(id)) c.wars.push(id);
     rim.owner = id; rim.seen = true; for (let i = 0; i < 6; i++) spawnShip(g, id, "ai:cruiser", rim.id, null);

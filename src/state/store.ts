@@ -90,7 +90,7 @@ export const useGame = create<Store>((set, get) => ({
       // nothing has happened since: put the game back exactly as it was before the order
       if (g === u.after) { set({ game: u.before, chatUndo: null, selectedShips: get().selectedShips.filter(id => u.before.ships.some(s => s.id === id && s.civ === 0)) }); sfx("click"); return push(`Cancelled “${u.text}”. Everything is as it was before that order.`); }
       // the game has moved on: the most that can be done is to stop the ships that order sent
-      const ships = u.ships.filter(id => g.ships.some(s => s.id === id && s.civ === 0 && (s.route.length > 0 || s.destBody !== null || s.campaign != null)));
+      const ships = u.ships.filter(id => g.ships.some(s => s.id === id && s.civ === 0 && (s.route.length > 0 || s.destBody !== null || s.campaign != null || !!s.next)));
       if (!ships.length) { set({ chatUndo: null }); return push(`“${u.text}” can no longer be cancelled: turns have passed and nothing it started is still under way.`, true); }
       get().exec({ type: "campaign", ships, civ: null }); const err = get().exec({ type: "stopShips", ships }); set({ chatUndo: null });
       return push(err ? `The campaign order is cancelled, but the ships from “${u.text}” are between stars and will finish their jump.` : `Stopped the ${ships.length} ship${ships.length === 1 ? "" : "s"} still carrying out “${u.text}”. Any already between stars finish that jump. Other effects of the order stand, because turns have passed.`);
